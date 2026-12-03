@@ -79,7 +79,7 @@ class Ventilacion(Actuador):
     VARIABLE = "temperatura"
 
     def efecto(self) -> float:
-        return -0.6 if self.activo else 0.0
+        return -0.4 if self.activo else 0.0
 
     def debe_activarse(self, valor, minimo, maximo):
         return valor > maximo
