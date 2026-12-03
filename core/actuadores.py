@@ -1,7 +1,8 @@
 """Actuadores del invernadero (ventilación y riego).
 
 Actuador es una clase abstracta. El resto del sistema solo usa su interfaz
-(encender, apagar, efecto) sin saber si es ventilación o riego: polimorfismo.
+(encender, apagar, efecto, debe_activarse...) sin saber si es ventilación o
+riego: polimorfismo.
 """
 from abc import ABC, abstractmethod
 from enum import Enum
@@ -64,13 +65,27 @@ class Actuador(ABC):
     def efecto(self) -> float:
         """Cambio que provoca en cada ciclo sobre su variable (0 si no actúa)."""
 
+    @abstractmethod
+    def debe_activarse(self, valor: float, minimo: float, maximo: float) -> bool:
+        """¿La lectura obliga a poner en marcha este actuador?"""
+
+    @abstractmethod
+    def debe_apagarse(self, valor: float, minimo: float, maximo: float, margen: float) -> bool:
+        """¿La lectura ya permite apagarlo? (con margen: histéresis)"""
+
 
 class Ventilacion(Actuador):
     NOMBRE = "Ventilación"
     VARIABLE = "temperatura"
 
     def efecto(self) -> float:
-        return -1.0 if self.activo else 0.0
+        return -0.6 if self.activo else 0.0
+
+    def debe_activarse(self, valor, minimo, maximo):
+        return valor > maximo
+
+    def debe_apagarse(self, valor, minimo, maximo, margen):
+        return valor <= maximo - margen
 
 
 class Riego(Actuador):
@@ -79,3 +94,9 @@ class Riego(Actuador):
 
     def efecto(self) -> float:
         return 2.0 if self.activo else 0.0
+
+    def debe_activarse(self, valor, minimo, maximo):
+        return valor < minimo
+
+    def debe_apagarse(self, valor, minimo, maximo, margen):
+        return valor >= minimo + margen
