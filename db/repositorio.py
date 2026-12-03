@@ -158,6 +158,14 @@ class Repositorio:
         sql += " ORDER BY id DESC LIMIT ?"
         return self._consultar(sql, (limite,))
 
+    def cerrar_alarmas_abiertas(self):
+        """Al arrancar, cierra las alarmas que quedaron abiertas de otra ejecución."""
+        self._ejecutar(
+            "UPDATE alarmas SET estado = 'Resuelta', ts_resuelta = ? "
+            "WHERE estado != 'Resuelta'",
+            (ahora(),),
+        )
+
     # --- Historial de acciones ---
     def registrar_evento(self, usuario, accion, detalle=""):
         self._ejecutar(

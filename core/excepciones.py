@@ -27,3 +27,7 @@ class CredencialesInvalidasError(InvernaderoError):
 
 class BaseDatosError(InvernaderoError):
     """Error al leer o escribir en la base de datos."""
+
+
+class TransicionAlarmaError(InvernaderoError):
+    """Se intentó una transición no permitida en el ciclo de una alarma."""
