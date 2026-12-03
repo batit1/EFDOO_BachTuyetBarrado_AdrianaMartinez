@@ -23,3 +23,7 @@ class PermisoDenegadoError(InvernaderoError):
 
 class CredencialesInvalidasError(InvernaderoError):
     """Usuario o contraseña incorrectos."""
+
+
+class BaseDatosError(InvernaderoError):
+    """Error al leer o escribir en la base de datos."""
