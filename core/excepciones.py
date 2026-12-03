@@ -1,0 +1,25 @@
+"""Excepciones propias del sistema del invernadero."""
+
+
+class InvernaderoError(Exception):
+    """Excepción base de la que heredan todas las demás."""
+
+
+class LecturaInvalidaError(InvernaderoError):
+    """Una lectura es físicamente imposible (p. ej. humedad del 130 %)."""
+
+
+class SensorDesconectadoError(InvernaderoError):
+    """El sensor no responde."""
+
+
+class ActuadorAveriadoError(InvernaderoError):
+    """El actuador no puede ejecutar la orden."""
+
+
+class PermisoDenegadoError(InvernaderoError):
+    """El usuario no tiene permiso para esta acción."""
+
+
+class CredencialesInvalidasError(InvernaderoError):
+    """Usuario o contraseña incorrectos."""
