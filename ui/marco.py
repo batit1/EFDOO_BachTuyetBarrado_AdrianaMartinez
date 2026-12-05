@@ -10,8 +10,8 @@ from ui.sesion import cerrar_sesion
 ENLACES = [
     ("Panel", "/", "dashboard", None),
     ("Histórico", "/historial", "show_chart", None),
+    ("Alarmas", "/alarmas", "notifications", None),
 ]
-
 
 @contextmanager
 def marco(titulo: str, usuario: Usuario):

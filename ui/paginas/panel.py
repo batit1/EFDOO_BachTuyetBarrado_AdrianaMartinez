@@ -1,7 +1,7 @@
 """Panel principal: plano interactivo del invernadero."""
 from nicegui import ui
 
-from auth.usuarios import FORZAR_RIEGO
+from auth.usuarios import FORZAR_RIEGO, RECONOCER_ALARMA, SIMULAR
 from core.excepciones import InvernaderoError
 from ui import plano
 from ui.contexto import invernadero
@@ -136,3 +136,85 @@ def historial() -> None:
         zona.on_value_change(dibujar_grafica.refresh)
         variable.on_value_change(dibujar_grafica.refresh)
         dibujar_grafica()
+        
+        
+@ui.page("/alarmas")
+def alarmas() -> None:
+    usuario = exigir_sesion()
+    if usuario is None:
+        return
+
+    with marco("Alarmas", usuario):
+        with ui.row().classes("w-full items-center justify-between gap-2"):
+            mostrar_recientes = ui.switch("Mostrar alarmas recientes")
+            actualizar = ui.button("Actualizar", icon="refresh").props("outline")
+
+        def reconocer(id_alarma: int) -> None:
+            try:
+                invernadero.reconocer_alarma(id_alarma, usuario)
+            except InvernaderoError as error:
+                ui.notify(str(error), type="negative")
+            else:
+                ui.notify("Alarma reconocida", type="positive")
+            mostrar_alarmas.refresh()
+
+        @ui.refreshable
+        def mostrar_alarmas() -> None:
+            filas = invernadero.alarmas(solo_abiertas=not mostrar_recientes.value)
+            if not mostrar_recientes.value:
+                filas = [fila for fila in filas if fila["estado"] == "Activa"]
+
+            if not filas:
+                mensaje = ("Todavía no hay alarmas registradas." if mostrar_recientes.value
+                           else "No hay alarmas pendientes de reconocer.")
+                with ui.card().classes("w-full"):
+                    ui.label(mensaje)
+                return
+
+            estados = {
+                "Activa": ("Pendiente de reconocer", "red"),
+                "Reconocida": ("Reconocida", "orange-9"),
+                "Resuelta": ("Resuelta", "green-8"),
+            }
+
+            for fila in filas:
+                etiqueta, color = estados[fila["estado"]]
+                fecha = fila["ts"].replace("T", " · ", 1)
+                with ui.card().classes("w-full gap-1"):
+                    with ui.row().classes("w-full items-center justify-between gap-2"):
+                        ui.label(fila["descripcion"]).classes("text-lg font-bold")
+                        ui.badge(etiqueta, color=color)
+
+                    ui.label(f"{fila['zona']} · {fecha}").classes("text-sm text-gray-500")
+
+                    if fila["reconocida_por"] and fila["ts_reconocida"]:
+                        fecha_reconocida = fila["ts_reconocida"].replace("T", " · ", 1)
+                        ui.label(
+                            f"Reconocida por {fila['reconocida_por']} · {fecha_reconocida}"
+                        ).classes("text-sm")
+
+                    if fila["estado"] == "Activa" and usuario.puede(RECONOCER_ALARMA):
+                        ui.button(
+                            "Reconocer",
+                            icon="done",
+                            on_click=lambda id_alarma=fila["id"]: reconocer(id_alarma),
+                        ).props("outline")
+
+        def ajustar_temperatura(delta: float) -> None:
+            try:
+                invernadero.simular(usuario, "z1", "temperatura", delta)
+            except InvernaderoError as error:
+                ui.notify(str(error), type="negative")
+                return
+            ui.timer(2.0, mostrar_alarmas.refresh, once=True)
+
+        if usuario.puede(SIMULAR):
+            with ui.row().classes("gap-2"):
+                ui.button("Simular calor en tomates", icon="science",
+                          on_click=lambda: ajustar_temperatura(12)).props("outline")
+                ui.button("Restablecer temperatura", icon="restart_alt",
+                          on_click=lambda: ajustar_temperatura(0)).props("flat")
+
+        mostrar_recientes.on_value_change(mostrar_alarmas.refresh)
+        actualizar.on_click(mostrar_alarmas.refresh)
+        mostrar_alarmas()

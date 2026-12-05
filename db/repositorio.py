@@ -144,9 +144,13 @@ class Repositorio:
                 (estado, reconocida_por, ahora(), alarma_id),
             )
         elif estado == "Resuelta":
+            fecha = ahora()
+            fecha_reconocida = fecha if reconocida_por else None
             self._ejecutar(
-                "UPDATE alarmas SET estado = ?, ts_resuelta = ? WHERE id = ?",
-                (estado, ahora(), alarma_id),
+                "UPDATE alarmas SET estado = ?, ts_resuelta = ?, "
+                "reconocida_por = COALESCE(reconocida_por, ?), "
+                "ts_reconocida = COALESCE(ts_reconocida, ?) WHERE id = ?",
+                (estado, fecha, reconocida_por, fecha_reconocida, alarma_id),
             )
         else:
             self._ejecutar("UPDATE alarmas SET estado = ? WHERE id = ?", (estado, alarma_id))

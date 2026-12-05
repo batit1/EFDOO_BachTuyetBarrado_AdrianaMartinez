@@ -6,7 +6,7 @@ Activa hasta que un usuario la reconoce (esperamos su feedback) y entonces
 pasa directamente a Resuelta.
 """
 from abc import ABC, abstractmethod
-
+from threading import RLock
 from auth.usuarios import RECONOCER_ALARMA, Usuario
 from core import eventos
 from core.excepciones import TransicionAlarmaError
@@ -100,6 +100,7 @@ class GestorAlarmas:
 
     def __init__(self, bus: eventos.BusEventos):
         self._bus = bus
+        self._candado = RLock()
         self._repo = Repositorio.instancia()
         self._abiertas = {}  # (zona_id, descripcion) -> Alarma
         self._repo.cerrar_alarmas_abiertas()
@@ -108,8 +109,13 @@ class GestorAlarmas:
     def abiertas(self) -> list:
         return [a for a in self._abiertas.values() if a.abierta]
 
+
     def evaluar(self, zona) -> None:
         """Compara las incidencias de la zona con las alarmas abiertas."""
+        with self._candado:
+            self._evaluar_zona(zona)
+
+    def _evaluar_zona(self, zona) -> None:
         actuales = set(zona.incidencias)
         for descripcion in actuales:
             clave = (zona.id, descripcion)
@@ -126,6 +132,10 @@ class GestorAlarmas:
 
     def reconocer(self, id_alarma: int, usuario: Usuario) -> None:
         usuario.exigir(RECONOCER_ALARMA)
+        with self._candado:
+            self._reconocer(id_alarma, usuario)
+
+    def _reconocer(self, id_alarma: int, usuario: Usuario) -> None:
         for clave, alarma in self._abiertas.items():
             if alarma.id == id_alarma:
                 antes = alarma.estado
