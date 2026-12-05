@@ -72,7 +72,7 @@ def panel() -> None:
         return
     plano.preparar_pagina()
 
-    with marco("Panel", usuario):
+    with marco("Plano del invernadero", usuario):
         with ui.element("div").classes("plano-visor w-full"):
             with ui.element("div").classes("plano-lienzo"):
                 dibujo = ui.html(plano.svg_plano(invernadero.instantanea()), sanitize=False)

@@ -1,4 +1,5 @@
 """Plano del invernadero: dibujo SVG, estilos y zoom/arrastre con el ratón."""
+
 from nicegui import ui
 
 EMOJI_CULTIVO = {"Tomate": "🍅", "Lechuga": "🥬"}
@@ -54,7 +55,7 @@ JS = """
   document.addEventListener('pointerup', e => {
     if (!arrastrando) return;
     arrastrando = false;
-    if (movido < 6) {                      // un clic, no un arrastre
+    if (movido < 6) {
       const z = e.target.closest('[data-zona]');
       if (z) emitEvent('zona_click', { id: z.dataset.zona });
     }
@@ -85,12 +86,16 @@ def _zona_svg(zona: dict, x: int) -> str:
     riego_on = riego["estado"] == "Activo"
 
     plantas = "".join(
-        f'<text x="{16 + i * 38}" y="282" font-size="28">{emoji}</text>' for i in range(8))
+        f'<text x="{16 + i * 38}" y="282" font-size="28">{emoji}</text>'
+        for i in range(8)
+    )
     gotas = ""
     if riego_on:
         gotas = "".join(
             f'<text class="gota" x="{40 + i * 90}" y="215" font-size="20" '
-            f'style="animation-delay:{i * 0.3}s">💧</text>' for i in range(4))
+            f'style="animation-delay:{i * 0.3}s">💧</text>'
+            for i in range(4)
+        )
     etiqueta_riego = "Riego (manual)" if riego["manual"] and riego_on else "Riego"
 
     return f"""
@@ -104,7 +109,8 @@ def _zona_svg(zona: dict, x: int) -> str:
       <text x="46" y="365" font-size="15" fill="#1b1b1b">Ventilación {'activa' if vent_on else 'apagada'}</text>
       <text class="{'' if riego_on else 'apagado'}" x="190" y="365" font-size="22">🚿</text>
       <text x="220" y="365" font-size="15" fill="#1b1b1b">{etiqueta_riego}</text>
-    </g>"""
+    </g>
+    """
 
 
 def svg_plano(zonas: list) -> str:
@@ -114,9 +120,8 @@ def svg_plano(zonas: list) -> str:
     <svg viewBox="0 0 800 420" xmlns="http://www.w3.org/2000/svg" font-family="Roboto, sans-serif">
       <path d="M30 150 L400 30 L770 150 L770 405 L30 405 Z" fill="#f1f8e9"
             stroke="#2e7d32" stroke-width="6" stroke-linejoin="round"/>
-      <line x1="400" y1="40" x2="400" y2="405" stroke="#2e7d32" stroke-width="3"
+      <line x1="400" y1="165" x2="400" y2="405" stroke="#2e7d32" stroke-width="3"
             stroke-dasharray="10 8"/>
-      <text x="400" y="110" font-size="26" font-weight="bold" fill="#2e7d32"
-            text-anchor="middle">🌱 Invernadero</text>
       {zonas_svg}
-    </svg>"""
+    </svg>
+    """
