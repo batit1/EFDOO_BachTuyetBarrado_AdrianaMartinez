@@ -8,6 +8,7 @@ import math
 import random
 import time
 from abc import ABC, abstractmethod
+from threading import Lock
 
 from core.excepciones import LecturaInvalidaError
 
@@ -25,7 +26,9 @@ class Sensor(ABC):
         self._zona_id = zona_id
         self._base = base  # valor típico de la zona (según su cultivo)
         self._valor = None
-        self._perturbacion = 0.0  # empuje manual para las demos
+        self._perturbacion = 0.0
+        self._objetivo_perturbacion = 0.0
+        self._candado_simulacion = Lock()
         self._efecto = 0.0  # efecto acumulado de los actuadores
 
     # --- Encapsulamiento: solo lectura desde fuera ---
@@ -50,9 +53,12 @@ class Sensor(ABC):
         return type(self).__name__
 
     # --- Simulación ---
-    def forzar(self, delta: float) -> None:
-        """Suma una perturbación a las lecturas (botón de simulación)."""
-        self._perturbacion = delta
+    def forzar(self, delta: float, *, gradual: bool = False) -> None:
+        """Fija el incremento simulado, de golpe o por pasos."""
+        with self._candado_simulacion:
+            self._objetivo_perturbacion = delta
+            if not gradual:
+                self._perturbacion = delta
 
     def aplicar_efecto(self, delta: float) -> None:
         """Un actuador activo empuja la lectura en cada ciclo."""
@@ -82,7 +88,12 @@ class Sensor(ABC):
 
     def leer(self) -> float:
         """Genera, valida y guarda una lectura. Puede lanzar LecturaInvalidaError."""
-        bruto = round(self._generar_base() + self._perturbacion + self._efecto, 1)
+        with self._candado_simulacion:
+            diferencia = self._objetivo_perturbacion - self._perturbacion
+            self._perturbacion += max(-1.0, min(1.0, diferencia))
+            perturbacion = self._perturbacion
+
+        bruto = round(self._generar_base() + perturbacion + self._efecto, 1)
         self._valor = self.validar(bruto)
         return self._valor
 

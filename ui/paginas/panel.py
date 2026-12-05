@@ -1,4 +1,5 @@
 """Panel principal: plano interactivo del invernadero."""
+
 from nicegui import ui
 
 from auth.usuarios import FORZAR_RIEGO, RECONOCER_ALARMA, SIMULAR
@@ -13,12 +14,15 @@ def _fila_variable(zona: dict, variable: str) -> None:
     valor, unidad = zona["lecturas"][variable]
     minimo, maximo = zona["rangos"][variable]
     dentro = valor is not None and minimo <= valor <= maximo
+
     with ui.row().classes("items-center justify-between w-full"):
         ui.label(variable.capitalize()).classes("font-bold")
         ui.label("—" if valor is None else f"{valor} {unidad}")
         ui.label(f"ideal: {minimo:g}–{maximo:g} {unidad}").classes("text-sm text-gray-500")
-        ui.icon("check_circle" if dentro else "warning",
-                color="green" if dentro else "red")
+        ui.icon(
+            "check_circle" if dentro else "warning",
+            color="green" if dentro else "red",
+        )
 
 
 def _abrir_detalle(zona_id: str, usuario) -> None:
@@ -30,20 +34,25 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
             zona = next((z for z in invernadero.instantanea() if z["id"] == zona_id), None)
             if zona is None:
                 return
+
             ui.label(f"{zona['nombre']} ({zona['cultivo']})").classes("text-xl font-bold")
             normal = zona["estado"] == "Normal"
             ui.badge(zona["estado"], color="green" if normal else "red").classes("text-base")
             ui.separator()
+
             for variable in zona["lecturas"]:
                 _fila_variable(zona, variable)
+
             ui.separator()
             ui.label("Dispositivos").classes("font-bold")
             for a in zona["actuadores"]:
                 activo = a["estado"] == "Activo"
                 texto = f"{a['nombre']}: {a['estado']}" + (" (manual)" if a["manual"] else "")
                 with ui.row().classes("items-center gap-2"):
-                    ui.icon("radio_button_checked" if activo else "radio_button_unchecked",
-                            color="green" if activo else "grey")
+                    ui.icon(
+                        "radio_button_checked" if activo else "radio_button_unchecked",
+                        color="green" if activo else "grey",
+                    )
                     ui.label(texto)
 
         contenido()
@@ -53,8 +62,8 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
             try:
                 invernadero.forzar_riego(usuario, zona_id)
                 ui.notify("Riego forzado durante 5 segundos", type="positive")
-            except InvernaderoError as e:
-                ui.notify(str(e), type="negative")
+            except InvernaderoError as error:
+                ui.notify(str(error), type="negative")
 
         with ui.row().classes("w-full justify-end gap-2"):
             if usuario.puede(FORZAR_RIEGO):
@@ -77,19 +86,25 @@ def panel() -> None:
             with ui.element("div").classes("plano-lienzo"):
                 dibujo = ui.html(plano.svg_plano(invernadero.instantanea()), sanitize=False)
             with ui.column().classes("absolute-top-right q-ma-sm gap-1").style("z-index: 10"):
-                ui.button(icon="add", on_click=lambda: ui.run_javascript("planoZoom(1.25)")) \
-                    .props("round dense color=primary")
-                ui.button(icon="remove", on_click=lambda: ui.run_javascript("planoZoom(0.8)")) \
-                    .props("round dense color=primary")
-                ui.button(icon="center_focus_strong",
-                          on_click=lambda: ui.run_javascript("planoReset()")) \
-                    .props("round dense color=primary")
-        ui.label("Pulsa una zona para ver su detalle. Rueda del ratón para el zoom; "
-                 "arrastra para mover el plano.").classes("text-sm text-gray-500")
+                ui.button(
+                    icon="add", on_click=lambda: ui.run_javascript("planoZoom(1.25)")
+                ).props("round dense color=primary")
+                ui.button(
+                    icon="remove", on_click=lambda: ui.run_javascript("planoZoom(0.8)")
+                ).props("round dense color=primary")
+                ui.button(
+                    icon="center_focus_strong",
+                    on_click=lambda: ui.run_javascript("planoReset()"),
+                ).props("round dense color=primary")
+
+        ui.label(
+            "Pulsa una zona para ver su detalle. Rueda del ratón para el zoom; "
+            "arrastra para mover el plano."
+        ).classes("text-sm text-gray-500")
 
     ui.on("zona_click", lambda e: _abrir_detalle(e.args["id"], usuario))
     ui.timer(1.0, lambda: dibujo.set_content(plano.svg_plano(invernadero.instantanea())))
-    
+
 
 @ui.page("/historial")
 def historial() -> None:
@@ -136,8 +151,8 @@ def historial() -> None:
         zona.on_value_change(dibujar_grafica.refresh)
         variable.on_value_change(dibujar_grafica.refresh)
         dibujar_grafica()
-        
-        
+
+
 @ui.page("/alarmas")
 def alarmas() -> None:
     usuario = exigir_sesion()
@@ -148,6 +163,8 @@ def alarmas() -> None:
         with ui.row().classes("w-full items-center justify-between gap-2"):
             mostrar_recientes = ui.switch("Mostrar alarmas recientes")
             actualizar = ui.button("Actualizar", icon="refresh").props("outline")
+
+        consulta_anterior = None
 
         def reconocer(id_alarma: int) -> None:
             try:
@@ -160,13 +177,18 @@ def alarmas() -> None:
 
         @ui.refreshable
         def mostrar_alarmas() -> None:
+            nonlocal consulta_anterior
             filas = invernadero.alarmas(solo_abiertas=not mostrar_recientes.value)
+            consulta_anterior = filas
             if not mostrar_recientes.value:
                 filas = [fila for fila in filas if fila["estado"] == "Activa"]
 
             if not filas:
-                mensaje = ("Todavía no hay alarmas registradas." if mostrar_recientes.value
-                           else "No hay alarmas pendientes de reconocer.")
+                mensaje = (
+                    "Todavía no hay alarmas registradas."
+                    if mostrar_recientes.value
+                    else "No hay alarmas pendientes de reconocer."
+                )
                 with ui.card().classes("w-full"):
                     ui.label(mensaje)
                 return
@@ -200,21 +222,61 @@ def alarmas() -> None:
                             on_click=lambda id_alarma=fila["id"]: reconocer(id_alarma),
                         ).props("outline")
 
-        def ajustar_temperatura(delta: float) -> None:
+        def ajustar_temperatura(zona_id: str, delta: float) -> None:
             try:
-                invernadero.simular(usuario, "z1", "temperatura", delta)
+                invernadero.simular(
+                    usuario, zona_id, "temperatura", delta, gradual=delta != 0,
+                )
             except InvernaderoError as error:
                 ui.notify(str(error), type="negative")
-                return
-            ui.timer(2.0, mostrar_alarmas.refresh, once=True)
+
+        def revisar_alarmas() -> None:
+            filas = invernadero.alarmas(solo_abiertas=not mostrar_recientes.value)
+            if filas != consulta_anterior:
+                mostrar_alarmas.refresh()
 
         if usuario.puede(SIMULAR):
-            with ui.row().classes("gap-2"):
-                ui.button("Simular calor en tomates", icon="science",
-                          on_click=lambda: ajustar_temperatura(12)).props("outline")
-                ui.button("Restablecer temperatura", icon="restart_alt",
-                          on_click=lambda: ajustar_temperatura(0)).props("flat")
+            zonas = {
+                zona["id"]: zona["nombre"]
+                for zona in invernadero.instantanea()
+                if "temperatura" in zona["lecturas"]
+            }
+
+            if zonas:
+                with ui.row().classes("w-full items-center gap-2"):
+                    zona_prueba = ui.select(
+                        zonas, value=next(iter(zonas)), label="Zona de prueba",
+                    ).classes("w-48")
+                    ui.button(
+                        "Simular subida de temperatura",
+                        icon="science",
+                        on_click=lambda: ajustar_temperatura(zona_prueba.value, 12),
+                    ).props("outline")
+                    ui.button(
+                        "Restablecer temperatura",
+                        icon="restart_alt",
+                        on_click=lambda: ajustar_temperatura(zona_prueba.value, 0),
+                    ).props("flat")
+
+                lectura_prueba = ui.label()
+
+                def actualizar_temperatura() -> None:
+                    zona = next(
+                        z for z in invernadero.instantanea()
+                        if z["id"] == zona_prueba.value
+                    )
+                    valor, unidad = zona["lecturas"]["temperatura"]
+                    maximo = zona["rangos"]["temperatura"][1]
+                    actual = "—" if valor is None else f"{valor:g} {unidad}"
+                    lectura_prueba.set_text(
+                        f"Temperatura actual: {actual} · Máximo: {maximo:g} {unidad}"
+                    )
+
+                zona_prueba.on_value_change(actualizar_temperatura)
+                actualizar_temperatura()
+                ui.timer(1.0, actualizar_temperatura)
 
         mostrar_recientes.on_value_change(mostrar_alarmas.refresh)
         actualizar.on_click(mostrar_alarmas.refresh)
         mostrar_alarmas()
+        ui.timer(1.0, revisar_alarmas)

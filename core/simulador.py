@@ -113,13 +113,16 @@ class Simulador:
         self._bus.publicar(eventos.LECTURA, zona=zona, sensor=sensor, valor=dato)
 
     # --- Operaciones para la interfaz ---
-    def simular(self, usuario: Usuario, zona_id: str, variable: str, delta: float) -> None:
+    def simular(
+        self, usuario: Usuario, zona_id: str, variable: str, delta: float,
+        *, gradual: bool = False,
+    ) -> None:
         """Botón de simulación (solo administrador): empuja una variable."""
         usuario.exigir(SIMULAR)
         zona = self._zonas[zona_id]
         for sensor in zona.sensores:
             if sensor.VARIABLE == variable:
-                sensor.forzar(delta)
+                sensor.forzar(delta, gradual=gradual)
                 self._repo.registrar_evento(
                     usuario.nombre, "Simulación", f"{zona.nombre}: {variable} {delta:+g}")
                 return

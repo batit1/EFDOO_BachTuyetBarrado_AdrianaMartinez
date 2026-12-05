@@ -110,8 +110,11 @@ class Invernadero:
     def reconocer_alarma(self, id_alarma: int, usuario: Usuario) -> None:
         self._gestor.reconocer(id_alarma, usuario)
 
-    def simular(self, usuario: Usuario, zona_id: str, variable: str, delta: float) -> None:
-        self._simulador.simular(usuario, zona_id, variable, delta)
+    def simular(
+        self, usuario: Usuario, zona_id: str, variable: str, delta: float,
+        *, gradual: bool = False,
+    ) -> None:
+        self._simulador.simular(usuario, zona_id, variable, delta, gradual=gradual)
 
     def forzar_riego(self, usuario: Usuario, zona_id: str, segundos: float = 5) -> None:
         self._simulador.forzar_riego(usuario, zona_id, segundos)
