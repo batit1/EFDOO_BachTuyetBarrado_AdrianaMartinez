@@ -65,6 +65,8 @@ class Zona:
     def aplicar_automatismos(self) -> None:
         """Enciende o apaga cada actuador según la última lectura (con histéresis)."""
         for variable, actuador in self._actuadores.items():
+            if actuador.manual:
+                continue  # manda el usuario mientras dure el control manual
             valor = self.lectura(variable)
             if valor is None:
                 continue

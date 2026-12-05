@@ -113,6 +113,9 @@ class Invernadero:
     def simular(self, usuario: Usuario, zona_id: str, variable: str, delta: float) -> None:
         self._simulador.simular(usuario, zona_id, variable, delta)
 
+    def forzar_riego(self, usuario: Usuario, zona_id: str, segundos: float = 5) -> None:
+        self._simulador.forzar_riego(usuario, zona_id, segundos)
+
     # --- Suscripción a eventos (Observer) ---
     def suscribir(self, tipo: str, callback) -> None:
         self._bus.suscribir(tipo, callback)

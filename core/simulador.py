@@ -10,7 +10,7 @@ Así solo un hilo escribe en SQLite y el estado de las zonas lo modifica un
 import queue
 import threading
 
-from auth.usuarios import SIMULAR, Usuario
+from auth.usuarios import FORZAR_RIEGO, SIMULAR, Usuario
 from core import eventos
 from core.alarma import GestorAlarmas
 from core.excepciones import ActuadorAveriadoError
@@ -125,6 +125,19 @@ class Simulador:
                 return
         raise ValueError(f"La zona {zona_id} no tiene sensor de {variable}")
 
+    def forzar_riego(self, usuario: Usuario, zona_id: str, segundos: float = 5) -> None:
+        """Riego manual (administrador u operario) durante unos segundos."""
+        usuario.exigir(FORZAR_RIEGO)
+        zona = self._zonas[zona_id]
+        for actuador in zona.actuadores:
+            if actuador.VARIABLE == "humedad":
+                actuador.forzar(segundos)
+                self._repo.registrar_evento(
+                    usuario.nombre, "Forzar riego", f"{zona.nombre}: {segundos:g} s")
+                self._bus.publicar(eventos.ACTUADOR_CAMBIO, zona=zona, actuador=actuador)
+                return
+        raise ValueError(f"La zona {zona_id} no tiene riego")
+
     def instantanea(self) -> list:
         """Foto del estado actual, lista para pintar en la interfaz."""
         return [{
@@ -133,5 +146,6 @@ class Simulador:
             "cultivo": z.perfil.nombre,
             "estado": z.estado,
             "lecturas": {s.VARIABLE: (s.valor, s.unidad) for s in z.sensores},
-            "actuadores": [{"nombre": a.NOMBRE, "estado": a.estado.value} for a in z.actuadores],
+            "actuadores": [{"nombre": a.NOMBRE, "estado": a.estado.value, "manual": a.manual}
+                           for a in z.actuadores],
         } for z in self._zonas.values()]

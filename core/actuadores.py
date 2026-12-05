@@ -1,9 +1,9 @@
 """Actuadores del invernadero (ventilación y riego).
 
 Actuador es una clase abstracta. El resto del sistema solo usa su interfaz
-(encender, apagar, efecto, debe_activarse...) sin saber si es ventilación o
-riego: polimorfismo.
+(encender, apagar, efecto) sin saber si es ventilación o riego: polimorfismo.
 """
+import time
 from abc import ABC, abstractmethod
 from enum import Enum
 
@@ -24,6 +24,7 @@ class Actuador(ABC):
         self._id = id_actuador
         self._zona_id = zona_id
         self._estado = EstadoActuador.APAGADO
+        self._manual_hasta = 0.0  # instante hasta el que manda el usuario
 
     # --- Encapsulamiento: el estado solo cambia mediante métodos ---
     @property
@@ -45,6 +46,16 @@ class Actuador(ABC):
     @property
     def tipo(self) -> str:
         return type(self).__name__
+
+    @property
+    def manual(self) -> bool:
+        """¿Está bajo control manual? Se desactiva solo al pasar el tiempo."""
+        return time.monotonic() < self._manual_hasta
+
+    def forzar(self, segundos: float) -> None:
+        """Lo enciende por orden de un usuario, ignorando los automatismos."""
+        self.encender()
+        self._manual_hasta = time.monotonic() + segundos
 
     def encender(self) -> None:
         if self._estado is EstadoActuador.AVERIADO:
