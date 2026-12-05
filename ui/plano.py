@@ -69,54 +69,54 @@ def preparar_pagina() -> None:
     """Añade estilos y JavaScript del plano a la página actual."""
     ui.add_head_html(CSS + JS)
 
-
+def texto_estado_riego(riego: dict) -> str:
+    if riego["estado"] == "Activo":
+        return "activo en manual" if riego["manual"] else "activo en automático"
+    return riego["estado"].lower()
+  
 def _zona_svg(zona: dict, x: int) -> str:
     normal = zona["estado"] == "Normal"
     clase = "zona-ok" if normal else "zona-alerta"
     color_estado = "#2e7d32" if normal else "#c62828"
     emoji = EMOJI_CULTIVO.get(zona["cultivo"], "🌱")
-    temp = zona["lecturas"].get("temperatura", (None, "°C"))
-    hum = zona["lecturas"].get("humedad", (None, "%"))
-    texto_t = "—" if temp[0] is None else f"{temp[0]} {temp[1]}"
-    texto_h = "—" if hum[0] is None else f"{hum[0]} {hum[1]}"
-    act = {a["nombre"]: a for a in zona["actuadores"]}
-    vent = act.get("Ventilación", {"estado": "Apagado", "manual": False})
-    riego = act.get("Riego", {"estado": "Apagado", "manual": False})
-    vent_on = vent["estado"] == "Activo"
-    riego_on = riego["estado"] == "Activo"
 
-    gotas = ""
-    if riego_on:
-        gotas = "".join(
-            f'<text class="gota" x="{40 + i * 90}" y="215" font-size="20" '
-            f'style="animation-delay:{i * 0.3}s">💧</text>'
-            for i in range(4)
-        )
-    etiqueta_riego = "Riego (manual)" if riego["manual"] and riego_on else "Riego"
+    temp, unidad_t = zona["lecturas"].get("temperatura", (None, "°C"))
+    hum, unidad_h = zona["lecturas"].get("humedad", (None, "%"))
+    texto_t = "—" if temp is None else f"{temp:g} {unidad_t}"
+    texto_h = "—" if hum is None else f"{hum:g} {unidad_h}"
+
+    actuadores = {a["nombre"]: a for a in zona["actuadores"]}
+    vent = actuadores.get("Ventilación", {"estado": "Apagado"})
+    riego = actuadores.get("Riego", {"estado": "Apagado", "manual": False})
+    vent_on = vent["estado"] == "Activo"
+    estado_vent = {"Activo": "activa", "Apagado": "apagada", "Averiado": "averiada"}[vent["estado"]]
+    riego_on = riego["estado"] == "Activo"
+    etiqueta_riego = texto_estado_riego(riego)
 
     return f"""
     <g class="zona {clase}" data-zona="{zona['id']}" transform="translate({x},0)">
-      <rect class="base" x="0" y="165" width="330" height="225" rx="14"/>
-      <text x="16" y="197" font-size="21" font-weight="bold" fill="#1b1b1b">{emoji} {zona['nombre']}</text>
-      <text x="16" y="228" font-size="17" font-weight="bold" fill="{color_estado}">● {zona['estado']}</text>
-      {gotas}
-      <text x="16" y="292" font-size="18" fill="#1b1b1b">🌡 {texto_t}    💧 {texto_h}</text>
-      <text class="{'giro' if vent_on else 'apagado'}" x="16" y="365" font-size="22">🌀</text>
-      <text x="46" y="365" font-size="15" fill="#1b1b1b">Ventilación {'activa' if vent_on else 'apagada'}</text>
-      <text class="{'' if riego_on else 'apagado'}" x="190" y="365" font-size="22">🚿</text>
-      <text x="220" y="365" font-size="15" fill="#1b1b1b">{etiqueta_riego}</text>
-    </g>
-    """
+      <rect class="base" x="0" y="128" width="330" height="184" rx="14"/>
+      <text x="16" y="161" font-size="21" font-weight="bold" fill="#1b1b1b">{emoji} {zona['nombre']}</text>
+      <text x="16" y="188" font-size="16" font-weight="bold" fill="{color_estado}">● {zona['estado']}</text>
+      <line x1="16" y1="202" x2="314" y2="202" stroke="#2e7d32" opacity=".25"/>
+      <text x="16" y="232" font-size="18" fill="#1b1b1b">🌡 {texto_t}</text>
+      <text x="172" y="232" font-size="18" fill="#1b1b1b">💧 {texto_h}</text>
+      <text class="{'giro' if vent_on else 'apagado'}" x="16" y="270" font-size="20">🌀</text>
+      <text x="46" y="270" font-size="15" fill="#1b1b1b">Ventilación {estado_vent}</text>
+      <text class="{'' if riego_on else 'apagado'}" x="16" y="296" font-size="20">🚿</text>
+      <text x="46" y="296" font-size="15" fill="#1b1b1b">Riego {etiqueta_riego}</text>
+    </g>"""
 
 
 def svg_plano(zonas: list) -> str:
     posiciones = [50, 420]
-    zonas_svg = "".join(_zona_svg(z, posiciones[i]) for i, z in enumerate(zonas[:2]))
+    zonas_svg = "".join(_zona_svg(zona, x) for zona, x in zip(zonas, posiciones))
+
     return f"""
-    <svg viewBox="0 0 800 420" xmlns="http://www.w3.org/2000/svg" font-family="Roboto, sans-serif">
-      <path d="M30 150 L400 30 L770 150 L770 405 L30 405 Z" fill="#f1f8e9"
+    <svg viewBox="0 0 800 350" xmlns="http://www.w3.org/2000/svg" font-family="Roboto, sans-serif">
+      <path d="M30 108 L400 24 L770 108 L770 332 L30 332 Z" fill="#f1f8e9"
             stroke="#2e7d32" stroke-width="6" stroke-linejoin="round"/>
-      <line x1="400" y1="165" x2="400" y2="405" stroke="#2e7d32" stroke-width="3"
+      <line x1="400" y1="128" x2="400" y2="312" stroke="#2e7d32" stroke-width="3"
             stroke-dasharray="10 8"/>
       {zonas_svg}
     </svg>

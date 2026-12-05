@@ -47,7 +47,10 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
             ui.label("Dispositivos").classes("font-bold")
             for a in zona["actuadores"]:
                 activo = a["estado"] == "Activo"
-                texto = f"{a['nombre']}: {a['estado']}" + (" (manual)" if a["manual"] else "")
+                if a["nombre"] == "Riego":
+                    texto = f"Riego {plano.texto_estado_riego(a)}"
+                else:
+                    texto = f"{a['nombre']}: {a['estado']}" + (" (manual)" if a["manual"] else "")
                 with ui.row().classes("items-center gap-2"):
                     ui.icon(
                         "radio_button_checked" if activo else "radio_button_unchecked",
@@ -222,59 +225,89 @@ def alarmas() -> None:
                             on_click=lambda id_alarma=fila["id"]: reconocer(id_alarma),
                         ).props("outline")
 
-        def ajustar_temperatura(zona_id: str, delta: float) -> None:
-            try:
-                invernadero.simular(
-                    usuario, zona_id, "temperatura", delta, gradual=delta != 0,
-                )
-            except InvernaderoError as error:
-                ui.notify(str(error), type="negative")
-
         def revisar_alarmas() -> None:
             filas = invernadero.alarmas(solo_abiertas=not mostrar_recientes.value)
             if filas != consulta_anterior:
                 mostrar_alarmas.refresh()
 
         if usuario.puede(SIMULAR):
-            zonas = {
-                zona["id"]: zona["nombre"]
-                for zona in invernadero.instantanea()
-                if "temperatura" in zona["lecturas"]
-            }
+            pruebas = {"temperatura": ("Temperatura", 12), "humedad": ("Humedad", 15)}
+            zonas = {}
+            variables_por_zona = {}
+            for zona in invernadero.instantanea():
+                variables = {
+                    variable: nombre
+                    for variable, (nombre, _) in pruebas.items()
+                    if variable in zona["lecturas"]
+                }
+                if variables:
+                    zonas[zona["id"]] = zona["nombre"]
+                    variables_por_zona[zona["id"]] = variables
 
             if zonas:
+                primera_zona = next(iter(zonas))
+                variables_iniciales = variables_por_zona[primera_zona]
+
+                def ajustar_prueba(*, restablecer: bool = False) -> None:
+                    variable = variable_prueba.value
+                    delta = 0 if restablecer else pruebas[variable][1]
+                    try:
+                        invernadero.simular(
+                            usuario, zona_prueba.value, variable, delta,
+                            gradual=not restablecer,
+                        )
+                    except InvernaderoError as error:
+                        ui.notify(str(error), type="negative")
+
                 with ui.row().classes("w-full items-center gap-2"):
                     zona_prueba = ui.select(
-                        zonas, value=next(iter(zonas)), label="Zona de prueba",
+                        zonas, value=primera_zona, label="Zona de prueba",
                     ).classes("w-48")
+                    variable_prueba = ui.select(
+                        variables_iniciales,
+                        value=next(iter(variables_iniciales)),
+                        label="Variable",
+                    ).classes("w-40")
                     ui.button(
-                        "Simular subida de temperatura",
-                        icon="science",
-                        on_click=lambda: ajustar_temperatura(zona_prueba.value, 12),
+                        "Simular subida", icon="science", on_click=lambda: ajustar_prueba(),
                     ).props("outline")
                     ui.button(
-                        "Restablecer temperatura",
-                        icon="restart_alt",
-                        on_click=lambda: ajustar_temperatura(zona_prueba.value, 0),
+                        "Restablecer lectura", icon="restart_alt",
+                        on_click=lambda: ajustar_prueba(restablecer=True),
                     ).props("flat")
 
                 lectura_prueba = ui.label()
 
-                def actualizar_temperatura() -> None:
+                def actualizar_lectura() -> None:
+                    variable = variable_prueba.value
                     zona = next(
-                        z for z in invernadero.instantanea()
-                        if z["id"] == zona_prueba.value
+                        (z for z in invernadero.instantanea() if z["id"] == zona_prueba.value),
+                        None,
                     )
-                    valor, unidad = zona["lecturas"]["temperatura"]
-                    maximo = zona["rangos"]["temperatura"][1]
+                    if zona is None or variable not in zona["lecturas"]:
+                        lectura_prueba.set_text("Lectura no disponible.")
+                        return
+
+                    valor, unidad = zona["lecturas"][variable]
+                    minimo, maximo = zona["rangos"][variable]
                     actual = "—" if valor is None else f"{valor:g} {unidad}"
+                    nombre = pruebas[variable][0]
                     lectura_prueba.set_text(
-                        f"Temperatura actual: {actual} · Máximo: {maximo:g} {unidad}"
+                        f"{nombre} actual: {actual} · Rango ideal: {minimo:g}–{maximo:g} {unidad}"
                     )
 
-                zona_prueba.on_value_change(actualizar_temperatura)
-                actualizar_temperatura()
-                ui.timer(1.0, actualizar_temperatura)
+                def cambiar_zona() -> None:
+                    variables = variables_por_zona[zona_prueba.value]
+                    variable = variable_prueba.value
+                    if variable not in variables:
+                        variable = next(iter(variables))
+                    variable_prueba.set_options(variables, value=variable)
+                    actualizar_lectura()
+
+                zona_prueba.on_value_change(cambiar_zona)
+                variable_prueba.on_value_change(actualizar_lectura)
+                actualizar_lectura()
+                ui.timer(1.0, actualizar_lectura)
 
         mostrar_recientes.on_value_change(mostrar_alarmas.refresh)
         actualizar.on_click(mostrar_alarmas.refresh)
