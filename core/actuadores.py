@@ -18,13 +18,15 @@ class EstadoActuador(Enum):
 
 class Actuador(ABC):
     NOMBRE = "Actuador"
-    VARIABLE = ""  # variable que modifica: "temperatura" o "humedad"
+    VARIABLE = ""  # variable que modifica: "temperatura", "humedad" o "luz"
+    REQUIERE_HORARIO = False  # ¿solo puede funcionar dentro del horario configurado?
 
     def __init__(self, id_actuador: str, zona_id: str):
         self._id = id_actuador
         self._zona_id = zona_id
         self._estado = EstadoActuador.APAGADO
         self._manual_hasta = 0.0  # instante hasta el que manda el usuario
+        self._encendido_en = 0.0  # instante en que se encendió por última vez
 
     # --- Encapsulamiento: el estado solo cambia mediante métodos ---
     @property
@@ -60,7 +62,14 @@ class Actuador(ABC):
     def encender(self) -> None:
         if self._estado is EstadoActuador.AVERIADO:
             raise ActuadorAveriadoError(f"{self.NOMBRE} {self._id} está averiado")
+        if self._estado is not EstadoActuador.ACTIVO:
+            self._encendido_en = time.monotonic()
         self._estado = EstadoActuador.ACTIVO
+
+    @property
+    def segundos_activo(self) -> float:
+        """Tiempo que lleva encendido sin interrupción (0 si está apagado)."""
+        return time.monotonic() - self._encendido_en if self.activo else 0.0
 
     def apagar(self) -> None:
         if self._estado is not EstadoActuador.AVERIADO:
@@ -110,4 +119,23 @@ class Riego(Actuador):
         return valor < minimo
 
     def debe_apagarse(self, valor, minimo, maximo, margen):
+        return valor >= minimo + margen
+
+
+class Iluminacion(Actuador):
+    """Lámparas de apoyo: suman luz cuando falta y solo dentro del horario."""
+    NOMBRE = "Iluminación"
+    VARIABLE = "luz"
+    REQUIERE_HORARIO = True
+    POTENCIA_LUX = 12000.0
+
+    def efecto(self) -> float:
+        return self.POTENCIA_LUX if self.activo else 0.0
+
+    def debe_activarse(self, valor, minimo, maximo):
+        return valor < minimo
+
+    def debe_apagarse(self, valor, minimo, maximo, margen):
+        # El margen debe ser mayor que la potencia de la lámpara; si no,
+        # al apagarla la lectura volvería a bajar del mínimo y parpadearía.
         return valor >= minimo + margen

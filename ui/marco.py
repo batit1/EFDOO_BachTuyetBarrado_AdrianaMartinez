@@ -3,7 +3,7 @@ from contextlib import contextmanager
 
 from nicegui import app, ui
 
-from auth.usuarios import Usuario
+from auth.usuarios import CONFIGURAR, Usuario
 from ui.sesion import cerrar_sesion
 
 # (texto, ruta, icono, permiso necesario o None)
@@ -11,6 +11,7 @@ ENLACES = [
     ("Panel", "/", "dashboard", None),
     ("Histórico", "/historial", "show_chart", None),
     ("Alarmas", "/alarmas", "notifications", None),
+    ("Iluminación", "/iluminacion", "schedule", CONFIGURAR),
 ]
 
 @contextmanager
