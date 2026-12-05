@@ -31,3 +31,7 @@ class BaseDatosError(InvernaderoError):
 
 class TransicionAlarmaError(InvernaderoError):
     """Se intentó una transición no permitida en el ciclo de una alarma."""
+
+
+class HorarioInvalidoError(InvernaderoError):
+    """El horario de iluminación indicado no es válido."""

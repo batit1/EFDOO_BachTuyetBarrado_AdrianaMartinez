@@ -38,6 +38,10 @@ CREATE TABLE IF NOT EXISTS alarmas (
     ts_reconocida TEXT,
     ts_resuelta TEXT
 );
+CREATE TABLE IF NOT EXISTS configuracion (
+    clave TEXT PRIMARY KEY,
+    valor TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS eventos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
@@ -168,6 +172,18 @@ class Repositorio:
             "UPDATE alarmas SET estado = 'Resuelta', ts_resuelta = ? "
             "WHERE estado != 'Resuelta'",
             (ahora(),),
+        )
+
+    # --- Configuración (p. ej. el horario de iluminación) ---
+    def obtener_config(self, clave, defecto=None):
+        filas = self._consultar("SELECT valor FROM configuracion WHERE clave = ?", (clave,))
+        return filas[0]["valor"] if filas else defecto
+
+    def guardar_config(self, clave, valor):
+        self._ejecutar(
+            "INSERT INTO configuracion (clave, valor) VALUES (?, ?) "
+            "ON CONFLICT(clave) DO UPDATE SET valor = excluded.valor",
+            (clave, str(valor)),
         )
 
     # --- Historial de acciones ---

@@ -7,10 +7,11 @@
 """
 from auth.usuarios import ServicioAuth, Usuario
 from core import eventos
-from core.actuadores import Riego, Ventilacion
+from core.actuadores import Iluminacion, Riego, Ventilacion
 from core.alarma import GestorAlarmas
 from core.cultivo import LECHUGA, TOMATE, PerfilCultivo
-from core.sensores import SensorHumedad, SensorTemperatura
+from core.horario import GestorHorario
+from core.sensores import SensorHumedad, SensorLuz, SensorTemperatura
 from core.simulador import Simulador
 from core.zona import Zona
 from db.repositorio import Repositorio
@@ -38,6 +39,14 @@ class ConstructorZona:
         self._sensores.append(SensorHumedad(f"H-{self._id}", self._id, base))
         return self
 
+    def sensor_luz(self, pico: float) -> "ConstructorZona":
+        self._sensores.append(SensorLuz(f"L-{self._id}", self._id, pico))
+        return self
+
+    def iluminacion(self) -> "ConstructorZona":
+        self._actuadores.append(Iluminacion(f"I-{self._id}", self._id))
+        return self
+
     def ventilacion(self) -> "ConstructorZona":
         self._actuadores.append(Ventilacion(f"V-{self._id}", self._id))
         return self
@@ -60,9 +69,11 @@ class ConstructorZona:
 def zonas_por_defecto() -> list:
     return [
         ConstructorZona("z1", "Tomates").cultivo(TOMATE)
-        .sensor_temperatura(23).sensor_humedad(70).ventilacion().riego().construir(),
+        .sensor_temperatura(23).sensor_humedad(70).sensor_luz(30000)
+        .ventilacion().riego().iluminacion().construir(),
         ConstructorZona("z2", "Lechugas").cultivo(LECHUGA)
-        .sensor_temperatura(17).sensor_humedad(80).ventilacion().riego().construir(),
+        .sensor_temperatura(17).sensor_humedad(80).sensor_luz(20000)
+        .ventilacion().riego().iluminacion().construir(),
     ]
 
 
@@ -73,7 +84,10 @@ class Invernadero:
         self._auth.sembrar_usuarios()
         self._bus = eventos.BusEventos()
         self._gestor = GestorAlarmas(self._bus)
+        self._horario = GestorHorario()
         self._zonas = zonas_por_defecto()
+        for zona in self._zonas:
+            zona.asignar_horario(self._horario)
         self._simulador = Simulador(self._zonas, self._bus, self._gestor, intervalo)
 
     # --- Ciclo de vida ---
@@ -103,6 +117,11 @@ class Invernadero:
     def eventos(self, limite: int = 100) -> list:
         return self._repo.listar_eventos(limite)
 
+    def horario_iluminacion(self) -> dict:
+        h = self._horario.horario
+        return {"inicio": f"{h.inicio:%H:%M}", "fin": f"{h.fin:%H:%M}",
+                "en_horario": self._horario.en_horario()}
+
     def lecturas(self, zona_id: str, variable: str, n: int = 60) -> list:
         return self._repo.ultimas_lecturas(zona_id, variable, n)
 
@@ -115,6 +134,9 @@ class Invernadero:
         *, gradual: bool = False,
     ) -> None:
         self._simulador.simular(usuario, zona_id, variable, delta, gradual=gradual)
+
+    def configurar_horario(self, usuario: Usuario, inicio: str, fin: str) -> None:
+        self._horario.establecer(usuario, inicio, fin)
 
     def forzar_riego(self, usuario: Usuario, zona_id: str, segundos: float = 5) -> None:
         self._simulador.forzar_riego(usuario, zona_id, segundos)

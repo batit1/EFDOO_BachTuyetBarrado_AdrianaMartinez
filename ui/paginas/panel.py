@@ -2,7 +2,7 @@
 
 from nicegui import ui
 
-from auth.usuarios import FORZAR_RIEGO, RECONOCER_ALARMA, SIMULAR
+from auth.usuarios import CONFIGURAR, FORZAR_RIEGO, RECONOCER_ALARMA, SIMULAR
 from core.excepciones import InvernaderoError
 from ui import plano
 from ui.contexto import invernadero
@@ -14,15 +14,21 @@ def _fila_variable(zona: dict, variable: str) -> None:
     valor, unidad = zona["lecturas"][variable]
     minimo, maximo = zona["rangos"][variable]
     dentro = valor is not None and minimo <= valor <= maximo
+    oscuridad_esperada = (
+        variable == "luz" and valor is not None and valor < minimo and not zona["en_horario"]
+    )
 
     with ui.row().classes("items-center justify-between w-full"):
-        ui.label(variable.capitalize()).classes("font-bold")
-        ui.label("—" if valor is None else f"{valor} {unidad}")
+        ui.label("Luz" if variable == "luz" else variable.capitalize()).classes("font-bold")
+        ui.label("—" if valor is None else f"{valor:g} {unidad}")
         ui.label(f"ideal: {minimo:g}–{maximo:g} {unidad}").classes("text-sm text-gray-500")
-        ui.icon(
-            "check_circle" if dentro else "warning",
-            color="green" if dentro else "red",
-        )
+        if oscuridad_esperada:  # fuera de horario la oscuridad es normal
+            ui.icon("dark_mode", color="grey")
+        else:
+            ui.icon(
+                "check_circle" if dentro else "warning",
+                color="green" if dentro else "red",
+            )
 
 
 def _abrir_detalle(zona_id: str, usuario) -> None:
@@ -43,12 +49,21 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
             for variable in zona["lecturas"]:
                 _fila_variable(zona, variable)
 
+            horario = invernadero.horario_iluminacion()
+            ui.label(
+                f"Horario de iluminación: {horario['inicio']} – {horario['fin']} "
+                f"({'dentro' if horario['en_horario'] else 'fuera'} de horario)"
+            ).classes("text-sm text-gray-500")
+
             ui.separator()
             ui.label("Dispositivos").classes("font-bold")
             for a in zona["actuadores"]:
                 activo = a["estado"] == "Activo"
                 if a["nombre"] == "Riego":
                     texto = f"Riego {plano.texto_estado_riego(a)}"
+                elif a["nombre"] == "Iluminación":
+                    texto = f"Iluminación: {a['estado']}" + (
+                        "" if activo or zona["en_horario"] else " (fuera de horario)")
                 else:
                     texto = f"{a['nombre']}: {a['estado']}" + (" (manual)" if a["manual"] else "")
                 with ui.row().classes("items-center gap-2"):
@@ -116,8 +131,8 @@ def historial() -> None:
         return
 
     zonas = {zona["id"]: zona["nombre"] for zona in invernadero.instantanea()}
-    variables = {"temperatura": "Temperatura", "humedad": "Humedad"}
-    unidades = {"temperatura": "°C", "humedad": "%"}
+    variables = {"temperatura": "Temperatura", "humedad": "Humedad", "luz": "Luz"}
+    unidades = {"temperatura": "°C", "humedad": "%", "luz": "lux"}
 
     with marco("Histórico de lecturas", usuario):
         with ui.row().classes("gap-4"):
@@ -231,7 +246,11 @@ def alarmas() -> None:
                 mostrar_alarmas.refresh()
 
         if usuario.puede(SIMULAR):
-            pruebas = {"temperatura": ("Temperatura", 12), "humedad": ("Humedad", 15)}
+            pruebas = {
+                "temperatura": ("Temperatura", 12),
+                "humedad": ("Humedad", 15),
+                "luz": ("Luz", -40000),  # sombra total: ni la lámpara llega al mínimo
+            }
             zonas = {}
             variables_por_zona = {}
             for zona in invernadero.instantanea():
@@ -269,7 +288,7 @@ def alarmas() -> None:
                         label="Variable",
                     ).classes("w-40")
                     ui.button(
-                        "Simular subida", icon="science", on_click=lambda: ajustar_prueba(),
+                        "Simular prueba", icon="science", on_click=lambda: ajustar_prueba(),
                     ).props("outline")
                     ui.button(
                         "Restablecer lectura", icon="restart_alt",
@@ -291,6 +310,8 @@ def alarmas() -> None:
                     valor, unidad = zona["lecturas"][variable]
                     minimo, maximo = zona["rangos"][variable]
                     actual = "—" if valor is None else f"{valor:g} {unidad}"
+                    if variable == "luz" and valor is not None:
+                        actual = f"{valor:,.0f} {unidad}".replace(",", ".")
                     nombre = pruebas[variable][0]
                     lectura_prueba.set_text(
                         f"{nombre} actual: {actual} · Rango ideal: {minimo:g}–{maximo:g} {unidad}"
@@ -313,3 +334,48 @@ def alarmas() -> None:
         actualizar.on_click(mostrar_alarmas.refresh)
         mostrar_alarmas()
         ui.timer(1.0, revisar_alarmas)
+
+
+@ui.page("/iluminacion")
+def iluminacion() -> None:
+    usuario = exigir_sesion()
+    if usuario is None:
+        return
+    if not usuario.puede(CONFIGURAR):
+        ui.navigate.to("/")
+        return
+
+    actual = invernadero.horario_iluminacion()
+
+    with marco("Horario de iluminación", usuario):
+        with ui.card().classes("w-full gap-3"):
+            ui.label(
+                "Las lámparas solo se encienden dentro de este horario, y únicamente "
+                "cuando falta luz. Fuera de horario la oscuridad es normal y no genera alarmas."
+            ).classes("text-gray-600")
+
+            with ui.row().classes("items-center gap-4"):
+                inicio = ui.input("Hora de inicio", value=actual["inicio"]).props("type=time")
+                fin = ui.input("Hora de fin", value=actual["fin"]).props("type=time")
+
+            estado = ui.label().classes("text-sm text-gray-500")
+
+            def mostrar_estado() -> None:
+                h = invernadero.horario_iluminacion()
+                estado.set_text(
+                    f"Horario guardado: {h['inicio']} – {h['fin']} · "
+                    f"ahora mismo estamos {'dentro' if h['en_horario'] else 'fuera'} del horario."
+                )
+
+            def guardar() -> None:
+                try:
+                    invernadero.configurar_horario(usuario, inicio.value, fin.value)
+                except InvernaderoError as error:
+                    ui.notify(str(error), type="negative")
+                else:
+                    ui.notify("Horario guardado", type="positive")
+                mostrar_estado()
+
+            ui.button("Guardar horario", icon="save", on_click=guardar)
+            mostrar_estado()
+            ui.timer(5.0, mostrar_estado)
