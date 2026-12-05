@@ -85,10 +85,6 @@ def _zona_svg(zona: dict, x: int) -> str:
     vent_on = vent["estado"] == "Activo"
     riego_on = riego["estado"] == "Activo"
 
-    plantas = "".join(
-        f'<text x="{16 + i * 38}" y="282" font-size="28">{emoji}</text>'
-        for i in range(8)
-    )
     gotas = ""
     if riego_on:
         gotas = "".join(
@@ -101,10 +97,10 @@ def _zona_svg(zona: dict, x: int) -> str:
     return f"""
     <g class="zona {clase}" data-zona="{zona['id']}" transform="translate({x},0)">
       <rect class="base" x="0" y="165" width="330" height="225" rx="14"/>
-      <text x="16" y="197" font-size="21" font-weight="bold" fill="#1b1b1b">{zona['nombre']} · {zona['cultivo']}</text>
+      <text x="16" y="197" font-size="21" font-weight="bold" fill="#1b1b1b">{emoji} {zona['nombre']}</text>
       <text x="16" y="228" font-size="17" font-weight="bold" fill="{color_estado}">● {zona['estado']}</text>
-      {gotas}{plantas}
-      <text x="16" y="326" font-size="18" fill="#1b1b1b">🌡 {texto_t}    💧 {texto_h}</text>
+      {gotas}
+      <text x="16" y="292" font-size="18" fill="#1b1b1b">🌡 {texto_t}    💧 {texto_h}</text>
       <text class="{'giro' if vent_on else 'apagado'}" x="16" y="365" font-size="22">🌀</text>
       <text x="46" y="365" font-size="15" fill="#1b1b1b">Ventilación {'activa' if vent_on else 'apagada'}</text>
       <text class="{'' if riego_on else 'apagado'}" x="190" y="365" font-size="22">🚿</text>
