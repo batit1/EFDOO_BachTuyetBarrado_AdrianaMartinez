@@ -9,6 +9,7 @@ from ui.sesion import cerrar_sesion
 # (texto, ruta, icono, permiso necesario o None)
 ENLACES = [
     ("Panel", "/", "dashboard", None),
+    ("Histórico", "/historial", "show_chart", None),
 ]
 
 

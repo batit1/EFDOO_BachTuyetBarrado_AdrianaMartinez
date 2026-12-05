@@ -89,3 +89,50 @@ def panel() -> None:
 
     ui.on("zona_click", lambda e: _abrir_detalle(e.args["id"], usuario))
     ui.timer(1.0, lambda: dibujo.set_content(plano.svg_plano(invernadero.instantanea())))
+    
+
+@ui.page("/historial")
+def historial() -> None:
+    usuario = exigir_sesion()
+    if usuario is None:
+        return
+
+    zonas = {zona["id"]: zona["nombre"] for zona in invernadero.instantanea()}
+    variables = {"temperatura": "Temperatura", "humedad": "Humedad"}
+    unidades = {"temperatura": "°C", "humedad": "%"}
+
+    with marco("Histórico de lecturas", usuario):
+        with ui.row().classes("gap-4"):
+            zona = ui.select(zonas, value=next(iter(zonas)), label="Zona")
+            variable = ui.select(variables, value="temperatura", label="Variable")
+
+        @ui.refreshable
+        def dibujar_grafica() -> None:
+            lecturas = invernadero.lecturas(zona.value, variable.value, n=120)
+
+            if not lecturas:
+                ui.label("Aún no hay lecturas. Espera unos segundos y recarga la página.")
+                return
+
+            ui.echart({
+                "tooltip": {"trigger": "axis"},
+                "xAxis": {
+                    "type": "category",
+                    "data": [fila["ts"][11:19] for fila in lecturas],
+                },
+                "yAxis": {
+                    "type": "value",
+                    "name": unidades[variable.value],
+                    "scale": True,
+                },
+                "dataZoom": [{"type": "inside"}, {"type": "slider"}],
+                "series": [{
+                    "type": "line",
+                    "name": variables[variable.value],
+                    "data": [fila["valor"] for fila in lecturas],
+                }],
+            }).classes("w-full h-80")
+
+        zona.on_value_change(dibujar_grafica.refresh)
+        variable.on_value_change(dibujar_grafica.refresh)
+        dibujar_grafica()
