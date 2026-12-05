@@ -146,6 +146,7 @@ class Simulador:
             "cultivo": z.perfil.nombre,
             "estado": z.estado,
             "lecturas": {s.VARIABLE: (s.valor, s.unidad) for s in z.sensores},
+            "rangos": {s.VARIABLE: z.perfil.rango(s.VARIABLE) for s in z.sensores},
             "actuadores": [{"nombre": a.NOMBRE, "estado": a.estado.value, "manual": a.manual}
                            for a in z.actuadores],
         } for z in self._zonas.values()]

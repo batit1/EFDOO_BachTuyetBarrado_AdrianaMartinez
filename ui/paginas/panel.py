@@ -1,9 +1,68 @@
-"""Panel principal: estado de las zonas en vivo."""
+"""Panel principal: plano interactivo del invernadero."""
 from nicegui import ui
 
+from auth.usuarios import FORZAR_RIEGO
+from core.excepciones import InvernaderoError
+from ui import plano
 from ui.contexto import invernadero
 from ui.marco import marco
 from ui.sesion import exigir_sesion
+
+
+def _fila_variable(zona: dict, variable: str) -> None:
+    valor, unidad = zona["lecturas"][variable]
+    minimo, maximo = zona["rangos"][variable]
+    dentro = valor is not None and minimo <= valor <= maximo
+    with ui.row().classes("items-center justify-between w-full"):
+        ui.label(variable.capitalize()).classes("font-bold")
+        ui.label("—" if valor is None else f"{valor} {unidad}")
+        ui.label(f"ideal: {minimo:g}–{maximo:g} {unidad}").classes("text-sm text-gray-500")
+        ui.icon("check_circle" if dentro else "warning",
+                color="green" if dentro else "red")
+
+
+def _abrir_detalle(zona_id: str, usuario) -> None:
+    """Ventana con el detalle de una zona; se actualiza cada segundo."""
+    with ui.dialog() as dialogo, ui.card().classes("w-[28rem] gap-2"):
+
+        @ui.refreshable
+        def contenido() -> None:
+            zona = next((z for z in invernadero.instantanea() if z["id"] == zona_id), None)
+            if zona is None:
+                return
+            ui.label(f"{zona['nombre']} ({zona['cultivo']})").classes("text-xl font-bold")
+            normal = zona["estado"] == "Normal"
+            ui.badge(zona["estado"], color="green" if normal else "red").classes("text-base")
+            ui.separator()
+            for variable in zona["lecturas"]:
+                _fila_variable(zona, variable)
+            ui.separator()
+            ui.label("Dispositivos").classes("font-bold")
+            for a in zona["actuadores"]:
+                activo = a["estado"] == "Activo"
+                texto = f"{a['nombre']}: {a['estado']}" + (" (manual)" if a["manual"] else "")
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("radio_button_checked" if activo else "radio_button_unchecked",
+                            color="green" if activo else "grey")
+                    ui.label(texto)
+
+        contenido()
+        timer = ui.timer(1.0, contenido.refresh)
+
+        def regar() -> None:
+            try:
+                invernadero.forzar_riego(usuario, zona_id)
+                ui.notify("Riego forzado durante 5 segundos", type="positive")
+            except InvernaderoError as e:
+                ui.notify(str(e), type="negative")
+
+        with ui.row().classes("w-full justify-end gap-2"):
+            if usuario.puede(FORZAR_RIEGO):
+                ui.button("Forzar riego", icon="water_drop", on_click=regar)
+            ui.button("Cerrar", on_click=dialogo.close).props("flat")
+
+    dialogo.on("hide", timer.cancel)
+    dialogo.open()
 
 
 @ui.page("/")
@@ -11,22 +70,22 @@ def panel() -> None:
     usuario = exigir_sesion()
     if usuario is None:
         return
-
-    @ui.refreshable
-    def tarjetas() -> None:
-        with ui.row().classes("gap-4"):
-            for zona in invernadero.instantanea():
-                normal = zona["estado"] == "Normal"
-                color = "bg-green-100 text-black" if normal else "bg-red-100 text-black"
-                with ui.card().classes(f"w-80 {color}"):
-                    ui.label(f"{zona['nombre']} ({zona['cultivo']})").classes("text-xl font-bold")
-                    ui.label(zona["estado"]).classes("text-lg")
-                    for variable, (valor, unidad) in zona["lecturas"].items():
-                        texto = "—" if valor is None else f"{valor} {unidad}"
-                        ui.label(f"{variable.capitalize()}: {texto}")
-                    for act in zona["actuadores"]:
-                        ui.label(f"{act['nombre']}: {act['estado']}")
+    plano.preparar_pagina()
 
     with marco("Panel", usuario):
-        tarjetas()
-        ui.timer(1.0, tarjetas.refresh)
+        with ui.element("div").classes("plano-visor w-full"):
+            with ui.element("div").classes("plano-lienzo"):
+                dibujo = ui.html(plano.svg_plano(invernadero.instantanea()), sanitize=False)
+            with ui.column().classes("absolute-top-right q-ma-sm gap-1").style("z-index: 10"):
+                ui.button(icon="add", on_click=lambda: ui.run_javascript("planoZoom(1.25)")) \
+                    .props("round dense color=primary")
+                ui.button(icon="remove", on_click=lambda: ui.run_javascript("planoZoom(0.8)")) \
+                    .props("round dense color=primary")
+                ui.button(icon="center_focus_strong",
+                          on_click=lambda: ui.run_javascript("planoReset()")) \
+                    .props("round dense color=primary")
+        ui.label("Pulsa una zona para ver su detalle. Rueda del ratón para el zoom; "
+                 "arrastra para mover el plano.").classes("text-sm text-gray-500")
+
+    ui.on("zona_click", lambda e: _abrir_detalle(e.args["id"], usuario))
+    ui.timer(1.0, lambda: dibujo.set_content(plano.svg_plano(invernadero.instantanea())))
