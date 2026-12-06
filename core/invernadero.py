@@ -5,11 +5,11 @@
   La UI solo habla con esta clase y no necesita conocer sensores, hilos,
   alarmas ni base de datos.
 """
-from auth.usuarios import ServicioAuth, Usuario
+from auth.usuarios import CONFIGURAR, ServicioAuth, Usuario
 from core import eventos
 from core.actuadores import Iluminacion, Riego, Ventilacion
 from core.alarma import GestorAlarmas
-from core.cultivo import LECHUGA, TOMATE, PerfilCultivo
+from core.cultivo import FRESA, LECHUGA, PIMIENTO, TOMATE, ZANAHORIA, PerfilCultivo
 from core.horario import GestorHorario
 from core.sensores import SensorHumedad, SensorLuz, SensorTemperatura
 from core.simulador import Simulador
@@ -74,6 +74,15 @@ def zonas_por_defecto() -> list:
         ConstructorZona("z2", "Lechugas").cultivo(LECHUGA)
         .sensor_temperatura(17).sensor_humedad(80).sensor_luz(20000)
         .ventilacion().riego().iluminacion().construir(),
+        ConstructorZona("z3", "Zanahorias").cultivo(ZANAHORIA)
+        .sensor_temperatura(19).sensor_humedad(70).sensor_luz(24000)
+        .ventilacion().riego().iluminacion().construir(),
+        ConstructorZona("z4", "Pimientos").cultivo(PIMIENTO)
+        .sensor_temperatura(25).sensor_humedad(68).sensor_luz(32000)
+        .ventilacion().riego().iluminacion().construir(),
+        ConstructorZona("z5", "Fresas").cultivo(FRESA)
+        .sensor_temperatura(20).sensor_humedad(75).sensor_luz(26000)
+        .ventilacion().riego().iluminacion().construir(),
     ]
 
 
@@ -121,6 +130,30 @@ class Invernadero:
         h = self._horario.horario
         return {"inicio": f"{h.inicio:%H:%M}", "fin": f"{h.fin:%H:%M}",
                 "en_horario": self._horario.en_horario()}
+
+    # --- Posiciones de las zonas en el plano (se guardan en SQLite) ---
+    def posiciones_zonas(self) -> dict:
+        posiciones = {}
+        for clave, valor in self._repo.listar_config("pos_").items():
+            try:
+                x, y = valor.split(",")
+                posiciones[clave[4:]] = (float(x), float(y))
+            except ValueError:
+                continue  # dato corrupto: se usa la posición por defecto
+        return posiciones
+
+    def mover_zona(self, usuario: Usuario, zona_id: str, x: float, y: float) -> None:
+        usuario.exigir(CONFIGURAR)
+        if zona_id not in {z.id for z in self._zonas}:
+            raise ValueError(f"Zona desconocida: {zona_id}")
+        self._repo.guardar_config(f"pos_{zona_id}", f"{float(x):.0f},{float(y):.0f}")
+        self._repo.registrar_evento(
+            usuario.nombre, "Mover zona", f"{self.nombre_zona(zona_id)}: {float(x):.0f}, {float(y):.0f}")
+
+    def restablecer_posiciones(self, usuario: Usuario) -> None:
+        usuario.exigir(CONFIGURAR)
+        self._repo.borrar_config("pos_")
+        self._repo.registrar_evento(usuario.nombre, "Restablecer plano", "")
 
     def lecturas(self, zona_id: str, variable: str, n: int = 60) -> list:
         return self._repo.ultimas_lecturas(zona_id, variable, n)

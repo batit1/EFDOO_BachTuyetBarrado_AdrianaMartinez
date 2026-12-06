@@ -186,6 +186,14 @@ class Repositorio:
             (clave, str(valor)),
         )
 
+    def borrar_config(self, prefijo):
+        self._ejecutar("DELETE FROM configuracion WHERE clave LIKE ?", (prefijo + "%",))
+
+    def listar_config(self, prefijo):
+        filas = self._consultar(
+            "SELECT clave, valor FROM configuracion WHERE clave LIKE ?", (prefijo + "%",))
+        return {f["clave"]: f["valor"] for f in filas}
+
     # --- Historial de acciones ---
     def registrar_evento(self, usuario, accion, detalle=""):
         self._ejecutar(

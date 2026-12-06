@@ -37,3 +37,9 @@ TOMATE = PerfilCultivo("Tomate", temp_min=18, temp_max=28, hum_min=60, hum_max=8
                        luz_min=8000, luz_max=40000)
 LECHUGA = PerfilCultivo("Lechuga", temp_min=12, temp_max=22, hum_min=70, hum_max=90,
                         luz_min=6000, luz_max=25000)
+ZANAHORIA = PerfilCultivo("Zanahoria", temp_min=16, temp_max=24, hum_min=60, hum_max=80,
+                          luz_min=8000, luz_max=30000)
+PIMIENTO = PerfilCultivo("Pimiento", temp_min=20, temp_max=30, hum_min=60, hum_max=80,
+                         luz_min=10000, luz_max=40000)
+FRESA = PerfilCultivo("Fresa", temp_min=15, temp_max=25, hum_min=65, hum_max=85,
+                      luz_min=8000, luz_max=30000)
