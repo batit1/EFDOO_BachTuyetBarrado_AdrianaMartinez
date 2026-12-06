@@ -18,13 +18,19 @@ DURACION_MAXIMA = 60
 
 
 class ProgramaRiego:
-    def __init__(self, reloj=datetime.now):
+    def __init__(self, reloj=datetime.now, huerto: str = ""):
         self._repo = Repositorio.instancia()
         self._reloj = reloj
+        self._huerto = huerto  # cada huerto tiene su propio programa
         self._candado = threading.Lock()
         self._ejecutados = set()  # (zona, fecha, "HH:MM") ya regados
-        self._horas = self._leer_horas(self._repo.obtener_config("riego_horas", HORAS_DEFECTO))
-        self._duracion = int(self._repo.obtener_config("riego_duracion", DURACION_DEFECTO))
+        self._horas = self._leer_horas(
+            self._repo.obtener_config(self._clave("riego_horas"), HORAS_DEFECTO))
+        self._duracion = int(
+            self._repo.obtener_config(self._clave("riego_duracion"), DURACION_DEFECTO))
+
+    def _clave(self, nombre: str) -> str:
+        return f"{nombre}:{self._huerto}" if self._huerto else nombre
 
     @staticmethod
     def _leer_horas(texto: str) -> tuple:
@@ -62,8 +68,8 @@ class ProgramaRiego:
             raise HorarioInvalidoError("La duración del riego debe ser un número de segundos") from error
         if not 1 <= segundos <= DURACION_MAXIMA:
             raise HorarioInvalidoError(f"La duración debe estar entre 1 y {DURACION_MAXIMA} segundos")
-        self._repo.guardar_config("riego_horas", ",".join(nuevas))
-        self._repo.guardar_config("riego_duracion", segundos)
+        self._repo.guardar_config(self._clave("riego_horas"), ",".join(nuevas))
+        self._repo.guardar_config(self._clave("riego_duracion"), segundos)
         with self._candado:
             self._horas, self._duracion = nuevas, segundos
         self._repo.registrar_evento(

@@ -9,8 +9,9 @@ GRACIA_RIEGO_S = 15  # tras regar, la humedad alta no se considera incidencia
 
 
 class Zona:
-    def __init__(self, id_zona: str, nombre: str, perfil: PerfilCultivo):
+    def __init__(self, id_zona: str, nombre: str, perfil: PerfilCultivo, huerto: str = ""):
         self._id = id_zona
+        self._huerto = huerto  # usuario al que pertenece la zona
         self._nombre = nombre
         self._perfil = perfil
         self._sensores = {}  # variable -> Sensor
@@ -21,6 +22,10 @@ class Zona:
     @property
     def id(self) -> str:
         return self._id
+
+    @property
+    def huerto(self) -> str:
+        return self._huerto
 
     @property
     def nombre(self) -> str:

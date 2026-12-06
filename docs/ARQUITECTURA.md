@@ -10,7 +10,7 @@ Aplicación web en capas. La interfaz nunca toca sensores, hilos ni base de dato
 |------|---------|-----------------|
 | Presentación | `ui/` | Páginas NiceGUI, plano SVG interactivo, sesión del usuario |
 | Negocio | `core/`, `auth/` | Zonas, sensores, actuadores, alarmas, horario, usuarios y permisos |
-| Datos | `db/` | Acceso a SQLite (tablas `usuarios`, `lecturas`, `alarmas`, `eventos`, `configuracion`) |
+| Datos | `db/` | Acceso a SQLite (tablas `usuarios`, `zonas`, `lecturas`, `alarmas`, `eventos`, `configuracion`) |
 
 Punto de entrada: `app.py` (`python app.py`). Dependencias: `requirements.txt`.
 
@@ -66,7 +66,8 @@ protege cada operación con un `Lock`, `GestorAlarmas` usa un `RLock` y `GestorH
 
 Jerarquía propia bajo `InvernaderoError`: `LecturaInvalidaError` (lectura fuera del rango físico),
 `ActuadorAveriadoError`, `PermisoDenegadoError`, `CredencialesInvalidasError`, `BaseDatosError`,
-`TransicionAlarmaError` y `HorarioInvalidoError`. La interfaz las captura y muestra un aviso al usuario;
+`TransicionAlarmaError`, `HorarioInvalidoError`, `RegistroInvalidoError`, `CultivoDesconocidoError`,
+`ZonaNoEncontradaError` y `HuertoError`. La interfaz las captura y muestra un aviso al usuario;
 un error en un sensor o en un observador no detiene al resto del sistema.
 
 ## 7. Alarmas con feedback del usuario
@@ -79,13 +80,6 @@ en SQLite (quién la reconoció y cuándo).
 
 Contraseñas con PBKDF2-SHA256 y sal aleatoria (nunca en texto plano). Cada acción sensible comprueba el
 permiso del usuario en el servidor (`usuario.exigir(...)`), no solo en la interfaz.
-
-## 10. Pruebas automáticas
-
-La carpeta `tests/` contiene 41 tests con `unittest` (`python -m unittest discover -s tests -t .`). Cada test
-usa una base de datos SQLite en memoria y un reloj simulado, así que son rápidos y repetibles. Comprueban la
-histeresis de los actuadores, el horario (incluido el que cruza la medianoche), el riego programado, el ciclo
-de vida de las alarmas, los permisos por rol y el repositorio.
 
 ## 9. Luz e iluminación
 
@@ -100,3 +94,23 @@ de vida de las alarmas, los permisos por rol y el repositorio.
   y no genera alarma.
 - **Avisos:** el marco de la interfaz muestra el número de alarmas pendientes y un aviso emergente al aparecer
   una nueva, a la espera del feedback del usuario.
+
+## 10. Registro de usuarios y huertos propios
+
+- Cualquier persona puede **registrarse** (`ServicioAuth.registrar`): la contraseña se guarda con PBKDF2 y sal, y la
+  cuenta nueva es administradora de su propio **huerto**, que empieza vacío.
+- Cada `Usuario` tiene un atributo `huerto`. La fachada `Invernadero` filtra por él todas las consultas y
+  comprueba en el servidor que la zona sobre la que se actúa pertenece al usuario (`ZonaNoEncontradaError` si no).
+- Las zonas se guardan en la tabla `zonas` (id, huerto, nombre, cultivo) y se reconstruyen al arrancar.
+- **Catálogo de cultivos** (`core/cultivo.py`): 11 `PerfilCultivo` con rangos ideales, icono y color. Añadir un
+  cultivo es añadir una línea; la zona se monta con `ConstructorZona` (Builder) a partir del perfil.
+- `Simulador` admite altas y bajas de zonas **con la simulación en marcha**: arranca los hilos de los sensores de
+  la zona nueva y detiene los de la eliminada, sin dejar lecturas huérfanas (un `RLock` protege el cambio).
+- El horario de iluminación y el programa de riego se guardan por huerto.
+
+## 11. Pruebas automáticas
+
+La carpeta `tests/` contiene 60 tests con `unittest` (`python -m unittest discover -s tests -t .`). Cada test
+usa una base de datos SQLite en memoria y un reloj simulado, así que son rápidos y repetibles. Comprueban la
+histeresis de los actuadores, el horario (incluido el que cruza la medianoche), el riego programado, el ciclo
+de vida de las alarmas, los permisos por rol y el repositorio.

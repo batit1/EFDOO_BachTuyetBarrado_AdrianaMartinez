@@ -44,7 +44,8 @@ def marco(titulo: str, usuario: Usuario):
         yield
 
     # Contador de alarmas pendientes y aviso emergente cuando salta una nueva
-    pendientes = lambda: [a for a in invernadero.alarmas(solo_abiertas=True) if a["estado"] == "Activa"]
+    pendientes = lambda: [a for a in invernadero.alarmas(usuario.huerto, solo_abiertas=True)
+                          if a["estado"] == "Activa"]
     conocidas = {a["id"] for a in pendientes()}
 
     def revisar_alarmas() -> None:

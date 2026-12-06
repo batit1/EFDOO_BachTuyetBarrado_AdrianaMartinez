@@ -1,7 +1,8 @@
 # 🌱 Invernadero inteligente (EFDOO — Desarrollo Orientado a Objetos)
 
-Aplicación web en Python para supervisar y controlar un invernadero con cinco zonas de cultivo
-(tomates, lechugas, zanahorias, pimientos y fresas). Interfaz con **NiceGUI**, datos en **SQLite**.
+Aplicación web en Python para crear y supervisar tu propio huerto o invernadero inteligente: cualquier persona
+se registra, **elige qué plantar** de un catálogo de 11 cultivos y el sistema simula y controla temperatura,
+humedad y luz de cada zona. Interfaz con **NiceGUI**, datos en **SQLite**.
 
 ## Cómo ejecutarla
 
@@ -14,13 +15,26 @@ python app.py
 
 Abre <http://localhost:8080>. La base de datos (`data/invernadero.db`) se crea sola la primera vez.
 
+## Tu propio huerto
+
+1. En la pantalla de inicio pulsa **Crear cuenta** (usuario de 3 a 20 caracteres y contraseña de mínimo 6).
+2. Tu huerto empieza vacío. Pulsa **Añadir zona**, elige el cultivo (tomate, lechuga, zanahoria, pimiento, fresa,
+   pepino, berenjena, cebolla, albahaca, patata o brócoli) y ponle nombre. Hasta 6 zonas por huerto.
+3. Cada zona trae sensores de temperatura, humedad y luz y ventilación, riego e iluminación automáticos con los
+   rangos ideales de su cultivo. Para quitarla: abre la zona y pulsa **Eliminar zona**.
+
+Cada usuario ve y gestiona **solo su huerto**: sus zonas, lecturas, alarmas, horario de luz y riego programado.
+Todo se guarda en SQLite y sigue ahí al reiniciar.
+
 ## Cuentas de prueba
 
 | Usuario     | Contraseña     | Rol           | Puede                                                              |
 |-------------|----------------|---------------|--------------------------------------------------------------------|
-| `admin`     | `admin123`     | Administrador | Todo: simular, forzar riego, reconocer alarmas, horario, mover zonas |
-| `operario`  | `operario123`  | Operario      | Ver, reconocer alarmas y forzar riego                              |
-| `visitante` | `visitante123` | Visitante     | Solo ver                                                           |
+| `admin`     | `admin123`     | Administrador | Todo en su huerto de demostración (5 zonas): simular, forzar riego, reconocer alarmas, horario, añadir y mover zonas |
+| `operario`  | `operario123`  | Operario      | Trabaja en el huerto de `admin`: ver, reconocer alarmas y forzar riego |
+| `visitante` | `visitante123` | Visitante     | Solo ver el huerto de `admin`                                      |
+
+Las cuentas que se crean con **Crear cuenta** son administradoras de su propio huerto.
 
 ## Qué hace
 
@@ -39,6 +53,7 @@ Abre <http://localhost:8080>. La base de datos (`data/invernadero.db`) se crea s
 
 ## Demo sugerida (2 minutos)
 
+0. (Opcional) Pulsa **Crear cuenta**, regístrate y añade una zona eligiendo un cultivo: aparece al instante en el plano.
 1. Entra como `admin`; abre el plano y pulsa una zona.
 2. En **Alarmas**, elige zona + «Temperatura» → *Simular prueba*: sube el calor, arranca la ventilación y salta la alarma.
 3. Elige «Luz» → *Simular prueba*: baja la luz, se enciende la iluminación y la lectura queda en **Histórico → Luz**.
@@ -53,7 +68,7 @@ python -m unittest discover -s tests -t . -v
 ```
 
 Cubren sensores, actuadores (histéresis), horario, programa de riego, alarmas (patrón State), roles,
-autenticación y repositorio. Usan una base de datos en memoria y un reloj simulado.
+autenticación, registro, catálogo de cultivos y aislamiento entre huertos. Usan una base de datos en memoria y un reloj simulado.
 
 ## Documentación
 

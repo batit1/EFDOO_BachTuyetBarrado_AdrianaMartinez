@@ -4,11 +4,6 @@ from datetime import datetime
 
 from nicegui import ui
 
-# Color de cabecera de cada cultivo
-COLOR_CULTIVO = {"Tomate": "#e53935", "Lechuga": "#7cb342", "Zanahoria": "#fb8c00",
-                 "Pimiento": "#2e9e4f", "Fresa": "#d81b60"}
-EMOJI_CULTIVO = {"Tomate": "🍅", "Lechuga": "🥬", "Zanahoria": "🥕", "Pimiento": "🫑", "Fresa": "🍓"}
-
 _ahora = datetime.now  # se puede sustituir en pruebas
 
 # Medidas del plano (unidades del dibujo SVG)
@@ -193,8 +188,8 @@ def _zona_svg(zona: dict, x: float, y: float) -> str:
     normal = zona["estado"] == "Normal"
     clase = "zona-ok" if normal else "zona-alerta"
     color_estado = "#2e7d32" if normal else "#c62828"
-    color = COLOR_CULTIVO.get(zona["cultivo"], "#43a047")
-    emoji = EMOJI_CULTIVO.get(zona["cultivo"], "🌱")
+    color = zona.get("color", "#43a047")
+    emoji = zona.get("emoji", "🌱")
     en_horario = zona.get("en_horario", True)
 
     lecturas, rangos = zona["lecturas"], zona["rangos"]

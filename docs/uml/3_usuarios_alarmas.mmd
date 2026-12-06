@@ -3,6 +3,7 @@ direction LR
 class Usuario {
   <<abstract>>
   -nombre
+  -huerto
   +ROL
   +permisos()* frozenset
   +puede(accion) bool
@@ -54,6 +55,10 @@ class CredencialesInvalidasError
 class BaseDatosError
 class TransicionAlarmaError
 class HorarioInvalidoError
+class RegistroInvalidoError
+class CultivoDesconocidoError
+class ZonaNoEncontradaError
+class HuertoError
 InvernaderoError <|-- LecturaInvalidaError
 InvernaderoError <|-- ActuadorAveriadoError
 InvernaderoError <|-- PermisoDenegadoError
@@ -61,3 +66,7 @@ InvernaderoError <|-- CredencialesInvalidasError
 InvernaderoError <|-- BaseDatosError
 InvernaderoError <|-- TransicionAlarmaError
 InvernaderoError <|-- HorarioInvalidoError
+InvernaderoError <|-- RegistroInvalidoError
+InvernaderoError <|-- CultivoDesconocidoError
+InvernaderoError <|-- ZonaNoEncontradaError
+InvernaderoError <|-- HuertoError

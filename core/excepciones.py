@@ -35,3 +35,19 @@ class TransicionAlarmaError(InvernaderoError):
 
 class HorarioInvalidoError(InvernaderoError):
     """El horario de iluminación indicado no es válido."""
+
+
+class RegistroInvalidoError(InvernaderoError):
+    """Los datos para crear la cuenta no son válidos (o el usuario ya existe)."""
+
+
+class CultivoDesconocidoError(InvernaderoError):
+    """El cultivo elegido no está en el catálogo."""
+
+
+class ZonaNoEncontradaError(InvernaderoError):
+    """La zona no existe o no pertenece al huerto del usuario."""
+
+
+class HuertoError(InvernaderoError):
+    """No se puede completar la operación sobre el huerto (p. ej. límite de zonas)."""

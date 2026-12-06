@@ -37,11 +37,11 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
 
         @ui.refreshable
         def contenido() -> None:
-            zona = next((z for z in invernadero.instantanea() if z["id"] == zona_id), None)
+            zona = next((z for z in invernadero.instantanea(usuario.huerto) if z["id"] == zona_id), None)
             if zona is None:
                 return
 
-            ui.label(f"{zona['nombre']} ({zona['cultivo']})").classes("text-xl font-bold")
+            ui.label(f"{zona['emoji']} {zona['nombre']} ({zona['cultivo']})").classes("text-xl font-bold")
             normal = zona["estado"] == "Normal"
             ui.badge(zona["estado"], color="green" if normal else "red").classes("text-base")
             ui.separator()
@@ -49,7 +49,7 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
             for variable in zona["lecturas"]:
                 _fila_variable(zona, variable)
 
-            horario = invernadero.horario_iluminacion()
+            horario = invernadero.horario_iluminacion(usuario.huerto)
             ui.label(
                 f"Horario de iluminación: {horario['inicio']} – {horario['fin']} "
                 f"({'dentro' if horario['en_horario'] else 'fuera'} de horario)"
@@ -83,7 +83,31 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
             except InvernaderoError as error:
                 ui.notify(str(error), type="negative")
 
+        def confirmar_eliminar() -> None:
+            nombre = invernadero.nombre_zona(zona_id)
+            with ui.dialog() as confirmacion, ui.card().classes("gap-3"):
+                ui.label(f"¿Eliminar la zona «{nombre}»?").classes("text-lg font-bold")
+                ui.label("Se borrarán también sus lecturas y sus alarmas.").classes("text-gray-600")
+
+                def eliminar() -> None:
+                    try:
+                        invernadero.eliminar_zona(usuario, zona_id)
+                    except InvernaderoError as error:
+                        ui.notify(str(error), type="negative")
+                        return
+                    ui.notify(f"Zona «{nombre}» eliminada", type="positive")
+                    confirmacion.close()
+                    dialogo.close()
+
+                with ui.row().classes("w-full justify-end gap-2"):
+                    ui.button("Cancelar", on_click=confirmacion.close).props("flat")
+                    ui.button("Eliminar", icon="delete", on_click=eliminar).props("color=negative")
+            confirmacion.open()
+
         with ui.row().classes("w-full justify-end gap-2"):
+            if usuario.puede(CONFIGURAR):
+                ui.button("Eliminar zona", icon="delete", on_click=confirmar_eliminar) \
+                    .props("flat color=negative")
             if usuario.puede(FORZAR_RIEGO):
                 ui.button("Forzar riego", icon="water_drop", on_click=regar)
             ui.button("Cerrar", on_click=dialogo.close).props("flat")
@@ -92,9 +116,55 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
     dialogo.open()
 
 
-def _dibujo() -> str:
-    return plano.svg_plano(invernadero.instantanea(), invernadero.posiciones_zonas(),
-                           invernadero.horario_iluminacion())
+def _dibujo(usuario) -> str:
+    huerto = usuario.huerto
+    return plano.svg_plano(invernadero.instantanea(huerto), invernadero.posiciones_zonas(huerto),
+                           invernadero.horario_iluminacion(huerto))
+
+
+def _dialogo_anadir(usuario, al_crear) -> None:
+    """Ventana para elegir un cultivo del catálogo y crear una zona nueva."""
+    catalogo = {c["nombre"]: c for c in invernadero.catalogo()}
+    opciones = {nombre: f"{c['emoji']} {nombre}" for nombre, c in catalogo.items()}
+    primero = next(iter(opciones))
+    ultimo_por_defecto = {"nombre": primero}
+
+    with ui.dialog() as dialogo, ui.card().classes("w-[26rem] gap-3"):
+        ui.label("Añadir una zona a tu huerto").classes("text-xl font-bold")
+        cultivo = ui.select(opciones, value=primero, label="¿Qué quieres plantar?").classes("w-full")
+        nombre = ui.input("Nombre de la zona", value=primero).classes("w-full")
+        ideal = ui.label().classes("text-sm text-gray-500")
+
+        def mostrar_ideal() -> None:
+            c = catalogo[cultivo.value]
+            ideal.set_text(
+                f"Condiciones ideales: {c['temp'][0]:g}–{c['temp'][1]:g} °C · "
+                f"humedad {c['hum'][0]:g}–{c['hum'][1]:g} % · "
+                f"luz {c['luz'][0]:,.0f}–{c['luz'][1]:,.0f} lux".replace(",", "."))
+
+        def al_cambiar_cultivo() -> None:
+            if nombre.value in ("", ultimo_por_defecto["nombre"]):
+                nombre.set_value(cultivo.value)  # sugiere el nombre del cultivo
+            ultimo_por_defecto["nombre"] = cultivo.value
+            mostrar_ideal()
+
+        cultivo.on_value_change(al_cambiar_cultivo)
+        mostrar_ideal()
+
+        def crear() -> None:
+            try:
+                invernadero.anadir_zona(usuario, nombre.value, cultivo.value)
+            except InvernaderoError as error:
+                ui.notify(str(error), type="negative")
+                return
+            ui.notify("Zona añadida a tu huerto", type="positive")
+            dialogo.close()
+            al_crear()
+
+        with ui.row().classes("w-full justify-end gap-2"):
+            ui.button("Cancelar", on_click=dialogo.close).props("flat")
+            ui.button("Añadir zona", icon="add", on_click=crear)
+    dialogo.open()
 
 
 @ui.page("/")
@@ -105,10 +175,19 @@ def panel() -> None:
     puede_mover = usuario.puede(CONFIGURAR)
     plano.preparar_pagina(editable=puede_mover)
 
-    with marco("Plano del invernadero", usuario):
+    with marco(f"Huerto de {usuario.huerto}", usuario):
+        with ui.card().classes("w-full gap-2") as bienvenida:
+            ui.label("🌱 ¡Bienvenido a tu huerto!").classes("text-xl font-bold")
+            ui.label("Todavía no tienes ninguna zona. Añade la primera eligiendo qué quieres "
+                     "plantar: el sistema simulará sus sensores y cuidará el cultivo.")
+            if usuario.puede(CONFIGURAR):
+                ui.button("Añadir mi primera zona", icon="add",
+                          on_click=lambda: _dialogo_anadir(usuario, refrescar))
+        bienvenida.set_visibility(not invernadero.zonas_de(usuario.huerto))
+
         with ui.element("div").classes("plano-visor w-full"):
             with ui.element("div").classes("plano-lienzo"):
-                dibujo = ui.html(_dibujo(), sanitize=False)
+                dibujo = ui.html(_dibujo(usuario), sanitize=False)
             with ui.column().classes("absolute-top-right q-ma-sm gap-1").style("z-index: 10"):
                 ui.button(
                     icon="add", on_click=lambda: ui.run_javascript("planoZoom(1.25)")
@@ -129,9 +208,12 @@ def panel() -> None:
             ayuda += " Como administrador, arrastra una zona para recolocarla: la posición se guarda."
         with ui.row().classes("w-full items-center justify-between"):
             ui.label(ayuda).classes("text-sm text-gray-500")
-            if puede_mover:
-                ui.button("Restablecer posiciones", icon="restart_alt",
-                          on_click=lambda: restablecer()).props("flat dense")
+            with ui.row().classes("gap-1"):
+                if puede_mover:
+                    ui.button("Añadir zona", icon="add",
+                              on_click=lambda: _dialogo_anadir(usuario, refrescar)).props("outline dense")
+                    ui.button("Restablecer posiciones", icon="restart_alt",
+                              on_click=lambda: restablecer()).props("flat dense")
 
     def mover(e) -> None:
         try:
@@ -146,11 +228,15 @@ def panel() -> None:
             ui.notify(str(error), type="negative")
         else:
             ui.notify("Posiciones restablecidas", type="positive")
-            dibujo.set_content(_dibujo())
+            refrescar()
+
+    def refrescar() -> None:
+        dibujo.set_content(_dibujo(usuario))
+        bienvenida.set_visibility(not invernadero.zonas_de(usuario.huerto))
 
     ui.on("zona_click", lambda e: _abrir_detalle(e.args["id"], usuario))
     ui.on("zona_mover", mover)
-    ui.timer(1.0, lambda: dibujo.set_content(_dibujo()))
+    ui.timer(1.0, refrescar)
 
 
 @ui.page("/historial")
@@ -159,18 +245,22 @@ def historial() -> None:
     if usuario is None:
         return
 
-    zonas = {zona["id"]: zona["nombre"] for zona in invernadero.instantanea()}
+    zonas = {zona["id"]: f"{zona['emoji']} {zona['nombre']}"
+             for zona in invernadero.instantanea(usuario.huerto)}
     variables = {"temperatura": "Temperatura", "humedad": "Humedad", "luz": "Luz"}
     unidades = {"temperatura": "°C", "humedad": "%", "luz": "lux"}
 
     with marco("Histórico de lecturas", usuario):
+        if not zonas:
+            ui.label("Tu huerto aún no tiene zonas. Añade una desde el Panel para ver sus lecturas.")
+            return
         with ui.row().classes("gap-4"):
             zona = ui.select(zonas, value=next(iter(zonas)), label="Zona")
             variable = ui.select(variables, value="temperatura", label="Variable")
 
         @ui.refreshable
         def dibujar_grafica() -> None:
-            lecturas = invernadero.lecturas(zona.value, variable.value, n=120)
+            lecturas = invernadero.lecturas(usuario, zona.value, variable.value, n=120)
 
             if not lecturas:
                 ui.label("Aún no hay lecturas. Espera unos segundos y recarga la página.")
@@ -225,7 +315,7 @@ def alarmas() -> None:
         @ui.refreshable
         def mostrar_alarmas() -> None:
             nonlocal consulta_anterior
-            filas = invernadero.alarmas(solo_abiertas=not mostrar_recientes.value)
+            filas = invernadero.alarmas(usuario.huerto, solo_abiertas=not mostrar_recientes.value)
             consulta_anterior = filas
             if not mostrar_recientes.value:
                 filas = [fila for fila in filas if fila["estado"] == "Activa"]
@@ -270,7 +360,7 @@ def alarmas() -> None:
                         ).props("outline")
 
         def revisar_alarmas() -> None:
-            filas = invernadero.alarmas(solo_abiertas=not mostrar_recientes.value)
+            filas = invernadero.alarmas(usuario.huerto, solo_abiertas=not mostrar_recientes.value)
             if filas != consulta_anterior:
                 mostrar_alarmas.refresh()
 
@@ -282,14 +372,14 @@ def alarmas() -> None:
             }
             zonas = {}
             variables_por_zona = {}
-            for zona in invernadero.instantanea():
+            for zona in invernadero.instantanea(usuario.huerto):
                 variables = {
                     variable: nombre
                     for variable, (nombre, _) in pruebas.items()
                     if variable in zona["lecturas"]
                 }
                 if variables:
-                    zonas[zona["id"]] = zona["nombre"]
+                    zonas[zona["id"]] = f"{zona['emoji']} {zona['nombre']}"
                     variables_por_zona[zona["id"]] = variables
 
             if zonas:
@@ -329,7 +419,7 @@ def alarmas() -> None:
                 def actualizar_lectura() -> None:
                     variable = variable_prueba.value
                     zona = next(
-                        (z for z in invernadero.instantanea() if z["id"] == zona_prueba.value),
+                        (z for z in invernadero.instantanea(usuario.huerto) if z["id"] == zona_prueba.value),
                         None,
                     )
                     if zona is None or variable not in zona["lecturas"]:
@@ -374,8 +464,8 @@ def programacion() -> None:
         ui.navigate.to("/")
         return
 
-    luz = invernadero.horario_iluminacion()
-    riego = invernadero.programa_riego()
+    luz = invernadero.horario_iluminacion(usuario.huerto)
+    riego = invernadero.programa_riego(usuario.huerto)
 
     with marco("Programación del funcionamiento", usuario):
         # --- Iluminación ---
@@ -393,7 +483,7 @@ def programacion() -> None:
             estado_luz = ui.label().classes("text-sm text-gray-500")
 
             def mostrar_luz() -> None:
-                h = invernadero.horario_iluminacion()
+                h = invernadero.horario_iluminacion(usuario.huerto)
                 estado_luz.set_text(
                     f"Horario guardado: {h['inicio']} – {h['fin']} · "
                     f"ahora mismo estamos {'dentro' if h['en_horario'] else 'fuera'} del horario."
@@ -429,7 +519,7 @@ def programacion() -> None:
             estado_riego = ui.label().classes("text-sm text-gray-500")
 
             def mostrar_riego() -> None:
-                r = invernadero.programa_riego()
+                r = invernadero.programa_riego(usuario.huerto)
                 estado_riego.set_text(
                     f"Programa guardado: {r['horas'] or 'sin horas'} · {r['duracion']} s por riego.")
 

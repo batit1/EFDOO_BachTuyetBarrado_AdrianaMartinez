@@ -18,7 +18,14 @@ CREATE TABLE IF NOT EXISTS usuarios (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nombre TEXT UNIQUE NOT NULL,
     hash TEXT NOT NULL,
-    rol TEXT NOT NULL
+    rol TEXT NOT NULL,
+    huerto TEXT
+);
+CREATE TABLE IF NOT EXISTS zonas (
+    id TEXT PRIMARY KEY,
+    huerto TEXT NOT NULL,
+    nombre TEXT NOT NULL,
+    cultivo TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS lecturas (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -84,8 +91,16 @@ class Repositorio:
             self._conexion = sqlite3.connect(str(ruta), check_same_thread=False)
             self._conexion.row_factory = sqlite3.Row
             self._conexion.executescript(ESQUEMA)
+            self._migrar()
         except sqlite3.Error as e:
             raise BaseDatosError(f"No se pudo abrir la base de datos: {e}") from e
+
+    def _migrar(self):
+        """Bases de datos antiguas: añade la columna 'huerto' a los usuarios."""
+        columnas = [f["name"] for f in self._conexion.execute("PRAGMA table_info(usuarios)")]
+        if "huerto" not in columnas:
+            with self._conexion:
+                self._conexion.execute("ALTER TABLE usuarios ADD COLUMN huerto TEXT")
 
     # --- Utilidades internas ---
     def _ejecutar(self, sql, params=()):
@@ -104,10 +119,10 @@ class Repositorio:
             raise BaseDatosError(f"Error de base de datos: {e}") from e
 
     # --- Usuarios ---
-    def crear_usuario(self, nombre, hash_, rol):
+    def crear_usuario(self, nombre, hash_, rol, huerto=None):
         return self._ejecutar(
-            "INSERT INTO usuarios (nombre, hash, rol) VALUES (?, ?, ?)",
-            (nombre, hash_, rol),
+            "INSERT INTO usuarios (nombre, hash, rol, huerto) VALUES (?, ?, ?, ?)",
+            (nombre, hash_, rol, huerto or nombre),
         )
 
     def obtener_usuario(self, nombre):
@@ -116,6 +131,30 @@ class Repositorio:
 
     def contar_usuarios(self):
         return self._consultar("SELECT COUNT(*) AS n FROM usuarios")[0]["n"]
+
+    # --- Zonas de cada huerto ---
+    def crear_zona(self, id_zona, huerto, nombre, cultivo):
+        self._ejecutar(
+            "INSERT INTO zonas (id, huerto, nombre, cultivo) VALUES (?, ?, ?, ?)",
+            (id_zona, huerto, nombre, cultivo),
+        )
+
+    def listar_zonas(self):
+        return self._consultar("SELECT * FROM zonas ORDER BY rowid")
+
+    def siguiente_id_zona(self):
+        """Identificador libre: z1, z2, z3... (el mayor existente + 1)."""
+        numeros = [int(f["id"][1:]) for f in self._consultar("SELECT id FROM zonas")
+                   if f["id"][1:].isdigit()]
+        return f"z{max(numeros, default=0) + 1}"
+
+    def borrar_zona(self, id_zona):
+        """Elimina la zona y todos sus datos (lecturas, alarmas y posición en el plano)."""
+        for sql in ("DELETE FROM lecturas WHERE zona_id = ?",
+                    "DELETE FROM alarmas WHERE zona_id = ?",
+                    "DELETE FROM configuracion WHERE clave = 'pos_' || ?",
+                    "DELETE FROM zonas WHERE id = ?"):
+            self._ejecutar(sql, (id_zona,))
 
     # --- Lecturas ---
     def guardar_lectura(self, zona_id, variable, valor):
@@ -159,12 +198,22 @@ class Repositorio:
         else:
             self._ejecutar("UPDATE alarmas SET estado = ? WHERE id = ?", (estado, alarma_id))
 
-    def listar_alarmas(self, solo_abiertas=False, limite=100):
-        sql = "SELECT * FROM alarmas"
+    def listar_alarmas(self, solo_abiertas=False, limite=100, zonas=None):
+        """Alarmas más recientes; 'zonas' limita a las de un conjunto de zonas."""
+        condiciones, params = [], []
         if solo_abiertas:
-            sql += " WHERE estado != 'Resuelta'"
+            condiciones.append("estado != 'Resuelta'")
+        if zonas is not None:
+            zonas = list(zonas)
+            if not zonas:
+                return []
+            condiciones.append(f"zona_id IN ({','.join('?' * len(zonas))})")
+            params += zonas
+        sql = "SELECT * FROM alarmas"
+        if condiciones:
+            sql += " WHERE " + " AND ".join(condiciones)
         sql += " ORDER BY id DESC LIMIT ?"
-        return self._consultar(sql, (limite,))
+        return self._consultar(sql, (*params, limite))
 
     def cerrar_alarmas_abiertas(self):
         """Al arrancar, cierra las alarmas que quedaron abiertas de otra ejecución."""
