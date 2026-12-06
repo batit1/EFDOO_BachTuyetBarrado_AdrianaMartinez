@@ -31,8 +31,10 @@ Abre <http://localhost:8080>. La base de datos (`data/invernadero.db`) se crea s
   con histéresis para que no parpadeen.
 - **Histórico:** gráfica con zoom de las lecturas guardadas en SQLite (temperatura, humedad y luz).
 - **Alarmas:** se generan al salir de rango y **esperan el feedback del usuario** (Activa → Reconocida → Resuelta).
-- **Iluminación (administrador):** horario de encendido, guardado en SQLite. Fuera de horario la oscuridad es
-  normal y no genera alarma.
+- **Programación (administrador):** horario de iluminación y **riego programado** (horas fijas y duración),
+  guardados en SQLite. Fuera del horario de iluminación la oscuridad es normal y no genera alarma.
+- **Avisos:** un contador rojo en el menú indica las alarmas pendientes y aparece un aviso emergente en
+  cualquier página cuando salta una nueva.
 - **Simulación (administrador, en Alarmas):** provoca lecturas anómalas para probar alarmas y automatismos.
 
 ## Demo sugerida (2 minutos)
@@ -41,7 +43,17 @@ Abre <http://localhost:8080>. La base de datos (`data/invernadero.db`) se crea s
 2. En **Alarmas**, elige zona + «Temperatura» → *Simular prueba*: sube el calor, arranca la ventilación y salta la alarma.
 3. Elige «Luz» → *Simular prueba*: baja la luz, se enciende la iluminación y la lectura queda en **Histórico → Luz**.
 4. Entra como `operario`, reconoce la alarma (feedback del usuario) y comprueba que `visitante` no puede.
-5. En **Iluminación** cambia el horario y mira cómo el sistema lo respeta. Arrastra una zona y recarga: se queda.
+5. En **Programación** cambia el horario de iluminación o pon un riego a la hora siguiente y mira cómo el sistema
+   lo respeta. Arrastra una zona y recarga: se queda.
+
+## Tests automáticos
+
+```bash
+python -m unittest discover -s tests -t . -v
+```
+
+Cubren sensores, actuadores (histéresis), horario, programa de riego, alarmas (patrón State), roles,
+autenticación y repositorio. Usan una base de datos en memoria y un reloj simulado.
 
 ## Documentación
 

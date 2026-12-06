@@ -5,6 +5,7 @@ from core.sensores import Sensor
 
 
 GRACIA_LUZ_S = 5  # segundos que se da a la lámpara para subir la luz antes de alarmar
+GRACIA_RIEGO_S = 15  # tras regar, la humedad alta no se considera incidencia
 
 
 class Zona:
@@ -15,6 +16,7 @@ class Zona:
         self._sensores = {}  # variable -> Sensor
         self._actuadores = {}  # variable -> Actuador
         self._horario = None  # GestorHorario (lo asigna el invernadero)
+        self._programa_riego = None  # ProgramaRiego (lo asigna el invernadero)
 
     @property
     def id(self) -> str:
@@ -45,6 +47,9 @@ class Zona:
     def asignar_horario(self, horario) -> None:
         self._horario = horario
 
+    def asignar_programa_riego(self, programa) -> None:
+        self._programa_riego = programa
+
     def en_horario(self) -> bool:
         """¿Está permitido iluminar ahora? Sin horario asignado, siempre."""
         return self._horario is None or self._horario.en_horario()
@@ -63,10 +68,16 @@ class Zona:
                 continue
             minimo, maximo = self._perfil.rango(variable)
             if valor > maximo:
+                if variable == "humedad" and self._regando_o_recien_regado():
+                    continue  # la humedad sube al regar: es esperado, no una incidencia
                 problemas.append(f"{variable.capitalize()} alta")
             elif valor < minimo and (variable != "luz" or self._falta_luz_inesperada()):
                 problemas.append(f"{variable.capitalize()} baja")
         return problemas
+
+    def _regando_o_recien_regado(self) -> bool:
+        riego = self._actuadores.get("humedad")
+        return riego is not None and riego.recien_activo(GRACIA_RIEGO_S)
 
     def _falta_luz_inesperada(self) -> bool:
         """La poca luz solo es un problema si la iluminación no puede remediarla.
@@ -93,8 +104,12 @@ class Zona:
             if actuador.REQUIERE_HORARIO and not self.en_horario():
                 actuador.apagar()  # fuera del horario configurado no se enciende
                 continue
+            if (actuador.PROGRAMABLE and self._programa_riego is not None
+                    and self._programa_riego.toca(self._id)):
+                actuador.forzar(self._programa_riego.duracion_s, "programado")
+                continue
             if actuador.manual:
-                continue  # manda el usuario mientras dure el control manual
+                continue  # manda el usuario (o el programa) mientras dure
             valor = self.lectura(variable)
             if valor is None:
                 continue

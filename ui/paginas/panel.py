@@ -365,8 +365,8 @@ def alarmas() -> None:
         ui.timer(1.0, revisar_alarmas)
 
 
-@ui.page("/iluminacion")
-def iluminacion() -> None:
+@ui.page("/programacion")
+def programacion() -> None:
     usuario = exigir_sesion()
     if usuario is None:
         return
@@ -374,37 +374,73 @@ def iluminacion() -> None:
         ui.navigate.to("/")
         return
 
-    actual = invernadero.horario_iluminacion()
+    luz = invernadero.horario_iluminacion()
+    riego = invernadero.programa_riego()
 
-    with marco("Horario de iluminación", usuario):
+    with marco("Programación del funcionamiento", usuario):
+        # --- Iluminación ---
         with ui.card().classes("w-full gap-3"):
+            ui.label("💡 Horario de iluminación").classes("text-lg font-bold")
             ui.label(
                 "Las lámparas solo se encienden dentro de este horario, y únicamente "
                 "cuando falta luz. Fuera de horario la oscuridad es normal y no genera alarmas."
             ).classes("text-gray-600")
 
             with ui.row().classes("items-center gap-4"):
-                inicio = ui.input("Hora de inicio", value=actual["inicio"]).props("type=time")
-                fin = ui.input("Hora de fin", value=actual["fin"]).props("type=time")
+                inicio = ui.input("Hora de inicio", value=luz["inicio"]).props("type=time")
+                fin = ui.input("Hora de fin", value=luz["fin"]).props("type=time")
 
-            estado = ui.label().classes("text-sm text-gray-500")
+            estado_luz = ui.label().classes("text-sm text-gray-500")
 
-            def mostrar_estado() -> None:
+            def mostrar_luz() -> None:
                 h = invernadero.horario_iluminacion()
-                estado.set_text(
+                estado_luz.set_text(
                     f"Horario guardado: {h['inicio']} – {h['fin']} · "
                     f"ahora mismo estamos {'dentro' if h['en_horario'] else 'fuera'} del horario."
                 )
 
-            def guardar() -> None:
+            def guardar_luz() -> None:
                 try:
                     invernadero.configurar_horario(usuario, inicio.value, fin.value)
                 except InvernaderoError as error:
                     ui.notify(str(error), type="negative")
                 else:
-                    ui.notify("Horario guardado", type="positive")
-                mostrar_estado()
+                    ui.notify("Horario de iluminación guardado", type="positive")
+                mostrar_luz()
 
-            ui.button("Guardar horario", icon="save", on_click=guardar)
-            mostrar_estado()
-            ui.timer(5.0, mostrar_estado)
+            ui.button("Guardar horario", icon="save", on_click=guardar_luz)
+            mostrar_luz()
+            ui.timer(5.0, mostrar_luz)
+
+        # --- Riego programado ---
+        with ui.card().classes("w-full gap-3"):
+            ui.label("🚿 Riego programado").classes("text-lg font-bold")
+            ui.label(
+                "Además del riego automático cuando la humedad baja, cada zona se riega a estas "
+                "horas del día durante unos segundos (riego de mantenimiento)."
+            ).classes("text-gray-600")
+
+            with ui.row().classes("items-center gap-4"):
+                horas = ui.input("Horas de riego (HH:MM, separadas por comas)",
+                                 value=riego["horas"]).classes("w-80")
+                duracion = ui.number("Duración (segundos)", value=riego["duracion"],
+                                     min=1, max=60, step=1, format="%d").classes("w-48")
+
+            estado_riego = ui.label().classes("text-sm text-gray-500")
+
+            def mostrar_riego() -> None:
+                r = invernadero.programa_riego()
+                estado_riego.set_text(
+                    f"Programa guardado: {r['horas'] or 'sin horas'} · {r['duracion']} s por riego.")
+
+            def guardar_riego() -> None:
+                try:
+                    invernadero.configurar_riego(usuario, horas.value, duracion.value)
+                except InvernaderoError as error:
+                    ui.notify(str(error), type="negative")
+                else:
+                    ui.notify("Programa de riego guardado", type="positive")
+                mostrar_riego()
+
+            ui.button("Guardar programa de riego", icon="save", on_click=guardar_riego)
+            mostrar_riego()

@@ -11,6 +11,7 @@ from core.actuadores import Iluminacion, Riego, Ventilacion
 from core.alarma import GestorAlarmas
 from core.cultivo import FRESA, LECHUGA, PIMIENTO, TOMATE, ZANAHORIA, PerfilCultivo
 from core.horario import GestorHorario
+from core.programacion import ProgramaRiego
 from core.sensores import SensorHumedad, SensorLuz, SensorTemperatura
 from core.simulador import Simulador
 from core.zona import Zona
@@ -94,9 +95,11 @@ class Invernadero:
         self._bus = eventos.BusEventos()
         self._gestor = GestorAlarmas(self._bus)
         self._horario = GestorHorario()
+        self._programa_riego = ProgramaRiego()
         self._zonas = zonas_por_defecto()
         for zona in self._zonas:
             zona.asignar_horario(self._horario)
+            zona.asignar_programa_riego(self._programa_riego)
         self._simulador = Simulador(self._zonas, self._bus, self._gestor, intervalo)
 
     # --- Ciclo de vida ---
@@ -130,6 +133,10 @@ class Invernadero:
         h = self._horario.horario
         return {"inicio": f"{h.inicio:%H:%M}", "fin": f"{h.fin:%H:%M}",
                 "en_horario": self._horario.en_horario()}
+
+    def programa_riego(self) -> dict:
+        return {"horas": ", ".join(self._programa_riego.horas),
+                "duracion": self._programa_riego.duracion_s}
 
     # --- Posiciones de las zonas en el plano (se guardan en SQLite) ---
     def posiciones_zonas(self) -> dict:
@@ -170,6 +177,9 @@ class Invernadero:
 
     def configurar_horario(self, usuario: Usuario, inicio: str, fin: str) -> None:
         self._horario.establecer(usuario, inicio, fin)
+
+    def configurar_riego(self, usuario: Usuario, horas: str, duracion) -> None:
+        self._programa_riego.establecer(usuario, horas, duracion)
 
     def forzar_riego(self, usuario: Usuario, zona_id: str, segundos: float = 5) -> None:
         self._simulador.forzar_riego(usuario, zona_id, segundos)

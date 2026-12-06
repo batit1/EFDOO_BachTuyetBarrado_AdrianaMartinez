@@ -137,7 +137,7 @@ def preparar_pagina(editable: bool = False) -> None:
 
 def texto_estado_riego(riego: dict) -> str:
     if riego["estado"] == "Activo":
-        return "activo en manual" if riego["manual"] else "activo en automático"
+        return f"activo ({riego.get('origen', 'automático')})"
     return riego["estado"].lower()
   
 def posicion_defecto(indice: int) -> tuple:
@@ -214,7 +214,7 @@ def _zona_svg(zona: dict, x: float, y: float) -> str:
 
     estado_vent = {"Activo": "activa", "Apagado": "apagada", "Averiado": "averiada"}[vent["estado"]]
     if riego_on:
-        estado_riego = "manual" if riego["manual"] else "activo"
+        estado_riego = riego.get("origen", "activo")
     else:
         estado_riego = riego["estado"].lower()
     if lampara_on:

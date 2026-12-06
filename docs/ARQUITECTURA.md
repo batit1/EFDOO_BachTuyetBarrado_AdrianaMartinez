@@ -80,6 +80,13 @@ en SQLite (quién la reconoció y cuándo).
 Contraseñas con PBKDF2-SHA256 y sal aleatoria (nunca en texto plano). Cada acción sensible comprueba el
 permiso del usuario en el servidor (`usuario.exigir(...)`), no solo en la interfaz.
 
+## 10. Pruebas automáticas
+
+La carpeta `tests/` contiene 41 tests con `unittest` (`python -m unittest discover -s tests -t .`). Cada test
+usa una base de datos SQLite en memoria y un reloj simulado, así que son rápidos y repetibles. Comprueban la
+histeresis de los actuadores, el horario (incluido el que cruza la medianoche), el riego programado, el ciclo
+de vida de las alarmas, los permisos por rol y el repositorio.
+
 ## 9. Luz e iluminación
 
 - `SensorLuz` simula la luz natural según la hora real; la lámpara (`Iluminacion`) suma 12.000 lux al instante.
@@ -88,3 +95,8 @@ permiso del usuario en el servidor (`usuario.exigir(...)`), no solo en la interf
 - Dentro del horario, «Luz baja» solo alarma si la lámpara no puede remediarlo (averiada, ausente o sin efecto
   tras unos segundos).
 - El margen de apagado (13.000 lux) es mayor que la potencia de la lámpara para evitar que parpadee.
+- **Riego programado:** `ProgramaRiego` guarda en SQLite las horas del día y la duración; `Zona` lo consulta
+  en cada ciclo y fuerza el riego una sola vez por hora y zona. Mientras se riega, la humedad alta es esperada
+  y no genera alarma.
+- **Avisos:** el marco de la interfaz muestra el número de alarmas pendientes y un aviso emergente al aparecer
+  una nueva, a la espera del feedback del usuario.
