@@ -130,13 +130,22 @@ class GestorAlarmas:
                 alarma.condicion_terminada()
                 self._persistir_cambio(clave, alarma, antes)
 
-    def reconocer(self, id_alarma: int, usuario: Usuario) -> None:
+    def olvidar_zona(self, zona_id: str) -> None:
+        """Descarta las alarmas abiertas de una zona que se ha eliminado."""
+        with self._candado:
+            for clave in [c for c in self._abiertas if c[0] == zona_id]:
+                del self._abiertas[clave]
+
+    def reconocer(self, id_alarma: int, usuario: Usuario, zonas_permitidas=None) -> None:
+        """'zonas_permitidas' limita el reconocimiento a las zonas del huerto del usuario."""
         usuario.exigir(RECONOCER_ALARMA)
         with self._candado:
-            self._reconocer(id_alarma, usuario)
+            self._reconocer(id_alarma, usuario, zonas_permitidas)
 
-    def _reconocer(self, id_alarma: int, usuario: Usuario) -> None:
+    def _reconocer(self, id_alarma: int, usuario: Usuario, zonas_permitidas=None) -> None:
         for clave, alarma in self._abiertas.items():
+            if zonas_permitidas is not None and alarma.zona_id not in zonas_permitidas:
+                continue
             if alarma.id == id_alarma:
                 antes = alarma.estado
                 alarma.reconocer(usuario.nombre)

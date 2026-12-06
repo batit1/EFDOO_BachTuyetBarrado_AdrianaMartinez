@@ -7,9 +7,11 @@ solo pregunta usuario.puede("accion") sin saber qué rol es.
 import hashlib
 import hmac
 import os
+import re
 from abc import ABC, abstractmethod
 
-from core.excepciones import CredencialesInvalidasError, PermisoDenegadoError
+from core.excepciones import (CredencialesInvalidasError, PermisoDenegadoError,
+                              RegistroInvalidoError)
 from db.repositorio import Repositorio
 
 VER = "ver"
@@ -22,8 +24,14 @@ SIMULAR = "simular"
 class Usuario(ABC):
     ROL = ""
 
-    def __init__(self, nombre: str):
+    def __init__(self, nombre: str, huerto: str = None):
         self._nombre = nombre
+        # Huerto cuyas zonas ve y gestiona (por defecto, el suyo propio)
+        self._huerto = huerto or nombre
+
+    @property
+    def huerto(self) -> str:
+        return self._huerto
 
     @property
     def nombre(self) -> str:
@@ -72,10 +80,10 @@ class Visitante(Usuario):
 ROLES = {clase.ROL: clase for clase in (Administrador, Operario, Visitante)}
 
 
-def crear_usuario(nombre: str, rol: str) -> Usuario:
+def crear_usuario(nombre: str, rol: str, huerto: str = None) -> Usuario:
     """Factoría: construye la subclase adecuada a partir del nombre del rol."""
     try:
-        return ROLES[rol](nombre)
+        return ROLES[rol](nombre, huerto)
     except KeyError:
         raise ValueError(f"Rol desconocido: {rol}")
 
@@ -96,11 +104,14 @@ def verificar(password: str, guardado: str) -> bool:
 
 
 class ServicioAuth:
+    # (usuario, contraseña, rol, huerto). Operario y visitante trabajan en el huerto del admin.
     USUARIOS_DEFECTO = (
-        ("admin", "admin123", "Administrador"),
-        ("operario", "operario123", "Operario"),
-        ("visitante", "visitante123", "Visitante"),
+        ("admin", "admin123", "Administrador", "admin"),
+        ("operario", "operario123", "Operario", "admin"),
+        ("visitante", "visitante123", "Visitante", "admin"),
     )
+    NOMBRE_VALIDO = re.compile(r"^[a-z0-9_]{3,20}$")
+    MIN_PASSWORD = 6
 
     def __init__(self):
         self._repo = Repositorio.instancia()
@@ -108,11 +119,26 @@ class ServicioAuth:
     def sembrar_usuarios(self) -> None:
         """Crea las cuentas de prueba si la base de datos está vacía."""
         if self._repo.contar_usuarios() == 0:
-            for nombre, password, rol in self.USUARIOS_DEFECTO:
-                self._repo.crear_usuario(nombre, hashear(password), rol)
+            for nombre, password, rol, huerto in self.USUARIOS_DEFECTO:
+                self._repo.crear_usuario(nombre, hashear(password), rol, huerto)
 
     def autenticar(self, nombre: str, password: str) -> Usuario:
-        fila = self._repo.obtener_usuario(nombre.strip())
+        fila = self._repo.obtener_usuario(nombre.strip().lower())
         if fila is None or not verificar(password, fila["hash"]):
             raise CredencialesInvalidasError("Usuario o contraseña incorrectos")
-        return crear_usuario(fila["nombre"], fila["rol"])
+        return crear_usuario(fila["nombre"], fila["rol"], fila["huerto"])
+
+    def registrar(self, nombre: str, password: str) -> Usuario:
+        """Crea una cuenta nueva: su dueño administra su propio huerto (vacío al principio)."""
+        nombre = (nombre or "").strip().lower()
+        if not self.NOMBRE_VALIDO.match(nombre):
+            raise RegistroInvalidoError(
+                "El usuario debe tener de 3 a 20 caracteres: letras, números o guion bajo")
+        if len(password or "") < self.MIN_PASSWORD:
+            raise RegistroInvalidoError(
+                f"La contraseña debe tener al menos {self.MIN_PASSWORD} caracteres")
+        if self._repo.obtener_usuario(nombre) is not None:
+            raise RegistroInvalidoError("Ese nombre de usuario ya está en uso")
+        self._repo.crear_usuario(nombre, hashear(password), Administrador.ROL, nombre)
+        self._repo.registrar_evento(nombre, "Registro", "Cuenta nueva y huerto vacío")
+        return crear_usuario(nombre, Administrador.ROL, nombre)

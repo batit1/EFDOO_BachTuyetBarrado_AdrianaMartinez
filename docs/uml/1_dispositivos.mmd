@@ -63,6 +63,7 @@ Actuador --> EstadoActuador
 class Zona {
   -id
   -nombre
+  -huerto
   +incidencias list
   +estado str
   +anadir_sensor(s)
@@ -76,9 +77,16 @@ class PerfilCultivo {
   +temp_min / temp_max
   +hum_min / hum_max
   +luz_min / luz_max
+  +emoji / color
+  +temp_base / hum_base / luz_pico
   +rango(variable)
   +margen_de(variable)
 }
+class CATALOGO {
+  <<11 cultivos>>
+  obtener_perfil(nombre)
+}
+CATALOGO o-- PerfilCultivo
 Zona o-- "1..*" Sensor
 Zona o-- "0..*" Actuador
 Zona --> PerfilCultivo

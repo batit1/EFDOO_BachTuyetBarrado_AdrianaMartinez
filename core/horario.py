@@ -45,14 +45,18 @@ class Horario:
 class GestorHorario:
     """Guarda el horario vigente y responde a '¿se puede iluminar ahora?'."""
 
-    def __init__(self, reloj=datetime.now):
+    def __init__(self, reloj=datetime.now, huerto: str = ""):
         self._repo = Repositorio.instancia()
         self._reloj = reloj
+        self._huerto = huerto  # cada huerto tiene su propio horario
         self._candado = threading.Lock()
         self._horario = Horario(
-            leer_hora(self._repo.obtener_config("luz_inicio", INICIO_DEFECTO)),
-            leer_hora(self._repo.obtener_config("luz_fin", FIN_DEFECTO)),
+            leer_hora(self._repo.obtener_config(self._clave("luz_inicio"), INICIO_DEFECTO)),
+            leer_hora(self._repo.obtener_config(self._clave("luz_fin"), FIN_DEFECTO)),
         )
+
+    def _clave(self, nombre: str) -> str:
+        return f"{nombre}:{self._huerto}" if self._huerto else nombre
 
     @property
     def horario(self) -> Horario:
@@ -65,8 +69,8 @@ class GestorHorario:
     def establecer(self, usuario: Usuario, inicio: str, fin: str) -> Horario:
         usuario.exigir(CONFIGURAR)
         nuevo = Horario(leer_hora(inicio), leer_hora(fin))  # valida antes de guardar
-        self._repo.guardar_config("luz_inicio", f"{nuevo.inicio:%H:%M}")
-        self._repo.guardar_config("luz_fin", f"{nuevo.fin:%H:%M}")
+        self._repo.guardar_config(self._clave("luz_inicio"), f"{nuevo.inicio:%H:%M}")
+        self._repo.guardar_config(self._clave("luz_fin"), f"{nuevo.fin:%H:%M}")
         with self._candado:
             self._horario = nuevo
         self._repo.registrar_evento(usuario.nombre, "Horario de iluminación", nuevo.texto)

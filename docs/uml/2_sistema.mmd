@@ -5,9 +5,13 @@ class Invernadero {
   +iniciar()
   +detener()
   +autenticar(nombre, password) Usuario
-  +instantanea() list
-  +alarmas() list
-  +lecturas(zona, variable, n) list
+  +registrar(nombre, password) Usuario
+  +catalogo() list
+  +anadir_zona(usuario, nombre, cultivo)
+  +eliminar_zona(usuario, zona)
+  +instantanea(huerto) list
+  +alarmas(huerto) list
+  +lecturas(usuario, zona, variable, n) list
   +simular(usuario, zona, variable, delta)
   +forzar_riego(usuario, zona)
   +reconocer_alarma(id, usuario)
@@ -29,7 +33,9 @@ class Simulador {
   -cola : Queue
   +iniciar()
   +detener()
-  +instantanea() list
+  +anadir_zona(zona)
+  +quitar_zona(id)
+  +instantanea(huerto) list
   -_bucle_sensor()
   -_bucle_consumidor()
 }
@@ -66,6 +72,7 @@ class Repositorio {
 class SQLite {
   <<database>>
   usuarios
+  zonas
   lecturas
   alarmas
   eventos
@@ -74,6 +81,7 @@ class SQLite {
 class Zona
 class ServicioAuth {
   +autenticar() Usuario
+  +registrar(nombre, password) Usuario
   +sembrar_usuarios()
 }
 Invernadero *-- Simulador
@@ -83,7 +91,7 @@ Invernadero *-- BusEventos
 Invernadero *-- ServicioAuth
 Invernadero ..> ConstructorZona : usa
 ConstructorZona ..> Zona : construye
-Simulador o-- "5" Zona
+Simulador o-- "0..*" Zona
 Simulador --> GestorAlarmas : evalúa zonas
 Simulador --> BusEventos : publica
 GestorAlarmas --> BusEventos : publica

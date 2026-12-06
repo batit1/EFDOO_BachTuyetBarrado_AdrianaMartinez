@@ -8,6 +8,7 @@ def iniciar_sesion(usuario: Usuario) -> None:
     # Solo se guardan datos simples; el objeto Usuario se recrea al necesitarlo
     app.storage.user["nombre"] = usuario.nombre
     app.storage.user["rol"] = usuario.rol
+    app.storage.user["huerto"] = usuario.huerto
 
 
 def usuario_actual():
@@ -16,7 +17,7 @@ def usuario_actual():
     if not nombre or not rol:
         return None
     try:
-        return crear_usuario(nombre, rol)
+        return crear_usuario(nombre, rol, app.storage.user.get("huerto"))
     except ValueError:
         return None
 
@@ -24,6 +25,7 @@ def usuario_actual():
 def cerrar_sesion() -> None:
     app.storage.user.pop("nombre", None)
     app.storage.user.pop("rol", None)
+    app.storage.user.pop("huerto", None)
     ui.navigate.to("/login")
 
 
