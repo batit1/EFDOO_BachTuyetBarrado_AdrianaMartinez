@@ -106,7 +106,8 @@ class Simulador:
         for actuador in zona.actuadores:
             if actuador.estado != antes[actuador.id]:
                 self._repo.registrar_evento(
-                    "Sistema", f"{actuador.NOMBRE} {actuador.estado.value.lower()}", zona.nombre)
+                    "Sistema", f"{actuador.NOMBRE} {actuador.estado.value.lower()}",
+                    f"{zona.nombre} ({actuador.origen})" if actuador.activo else zona.nombre)
                 self._bus.publicar(eventos.ACTUADOR_CAMBIO, zona=zona, actuador=actuador)
 
         self._gestor.evaluar(zona)
@@ -151,6 +152,7 @@ class Simulador:
             "en_horario": z.en_horario(),
             "lecturas": {s.VARIABLE: (s.valor, s.unidad) for s in z.sensores},
             "rangos": {s.VARIABLE: z.perfil.rango(s.VARIABLE) for s in z.sensores},
-            "actuadores": [{"nombre": a.NOMBRE, "estado": a.estado.value, "manual": a.manual}
+            "actuadores": [{"nombre": a.NOMBRE, "estado": a.estado.value, "manual": a.manual,
+                           "origen": a.origen}
                            for a in z.actuadores],
         } for z in self._zonas.values()]

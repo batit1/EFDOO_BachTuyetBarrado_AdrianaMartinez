@@ -20,6 +20,7 @@ class Actuador(ABC):
     NOMBRE = "Actuador"
     VARIABLE = ""  # variable que modifica: "temperatura", "humedad" o "luz"
     REQUIERE_HORARIO = False  # ¿solo puede funcionar dentro del horario configurado?
+    PROGRAMABLE = False  # ¿se puede poner en marcha a horas fijas (programa de riego)?
 
     def __init__(self, id_actuador: str, zona_id: str):
         self._id = id_actuador
@@ -27,6 +28,8 @@ class Actuador(ABC):
         self._estado = EstadoActuador.APAGADO
         self._manual_hasta = 0.0  # instante hasta el que manda el usuario
         self._encendido_en = 0.0  # instante en que se encendió por última vez
+        self._apagado_en = float("-inf")  # instante en que se apagó por última vez
+        self._origen = "manual"  # quién lo fuerza: "manual" (usuario) o "programado"
 
     # --- Encapsulamiento: el estado solo cambia mediante métodos ---
     @property
@@ -54,10 +57,20 @@ class Actuador(ABC):
         """¿Está bajo control manual? Se desactiva solo al pasar el tiempo."""
         return time.monotonic() < self._manual_hasta
 
-    def forzar(self, segundos: float) -> None:
-        """Lo enciende por orden de un usuario, ignorando los automatismos."""
+    @property
+    def origen(self) -> str:
+        """Por qué está en marcha: manual, programado o automático."""
+        return self._origen if self.manual else "automático"
+
+    def forzar(self, segundos: float, origen: str = "manual") -> None:
+        """Lo enciende por orden de un usuario o del programa, ignorando los automatismos."""
         self.encender()
+        self._origen = origen
         self._manual_hasta = time.monotonic() + segundos
+
+    def recien_activo(self, segundos: float) -> bool:
+        """¿Está en marcha o lo estuvo hace menos de 'segundos'?"""
+        return self.activo or time.monotonic() - self._apagado_en < segundos
 
     def encender(self) -> None:
         if self._estado is EstadoActuador.AVERIADO:
@@ -72,6 +85,8 @@ class Actuador(ABC):
         return time.monotonic() - self._encendido_en if self.activo else 0.0
 
     def apagar(self) -> None:
+        if self._estado is EstadoActuador.ACTIVO:
+            self._apagado_en = time.monotonic()
         if self._estado is not EstadoActuador.AVERIADO:
             self._estado = EstadoActuador.APAGADO
 
@@ -111,6 +126,7 @@ class Ventilacion(Actuador):
 class Riego(Actuador):
     NOMBRE = "Riego"
     VARIABLE = "humedad"
+    PROGRAMABLE = True
 
     def efecto(self) -> float:
         return 2.0 if self.activo else 0.0
