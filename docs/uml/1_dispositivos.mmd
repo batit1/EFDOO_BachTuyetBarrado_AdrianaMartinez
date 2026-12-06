@@ -1,0 +1,84 @@
+classDiagram
+direction LR
+class Sensor {
+  <<abstract>>
+  -id
+  -zona_id
+  -base
+  -valor
+  +UNIDAD
+  +VARIABLE
+  +RANGO_FISICO
+  +valor() float
+  +forzar(delta, gradual)
+  +aplicar_efecto(delta)
+  +relajar(factor)
+  +leer() float
+  #_generar_base()* float
+  +validar(valor) float
+}
+class SensorTemperatura
+class SensorHumedad
+class SensorLuz {
+  -reloj
+  +luz_natural() float
+}
+Sensor <|-- SensorTemperatura
+Sensor <|-- SensorHumedad
+Sensor <|-- SensorLuz
+
+class Actuador {
+  <<abstract>>
+  -estado : EstadoActuador
+  +VARIABLE
+  +REQUIERE_HORARIO
+  +activo bool
+  +manual bool
+  +segundos_activo float
+  +encender()
+  +apagar()
+  +averiar()
+  +reparar()
+  +forzar(segundos)
+  +efecto()* float
+  +debe_activarse(valor, min, max)* bool
+  +debe_apagarse(valor, min, max, margen)* bool
+}
+class Ventilacion
+class Riego
+class Iluminacion {
+  +POTENCIA_LUX
+}
+Actuador <|-- Ventilacion
+Actuador <|-- Riego
+Actuador <|-- Iluminacion
+class EstadoActuador {
+  <<enumeration>>
+  APAGADO
+  ACTIVO
+  AVERIADO
+}
+Actuador --> EstadoActuador
+
+class Zona {
+  -id
+  -nombre
+  +incidencias list
+  +estado str
+  +anadir_sensor(s)
+  +anadir_actuador(a)
+  +aplicar_automatismos()
+  +en_horario() bool
+}
+class PerfilCultivo {
+  <<dataclass frozen>>
+  +nombre
+  +temp_min / temp_max
+  +hum_min / hum_max
+  +luz_min / luz_max
+  +rango(variable)
+  +margen_de(variable)
+}
+Zona o-- "1..*" Sensor
+Zona o-- "0..*" Actuador
+Zona --> PerfilCultivo

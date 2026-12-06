@@ -1,0 +1,63 @@
+classDiagram
+direction LR
+class Usuario {
+  <<abstract>>
+  -nombre
+  +ROL
+  +permisos()* frozenset
+  +puede(accion) bool
+  +exigir(accion)
+}
+class Administrador
+class Operario
+class Visitante
+Usuario <|-- Administrador
+Usuario <|-- Operario
+Usuario <|-- Visitante
+class crear_usuario {
+  <<Factory>>
+  crear_usuario(nombre, rol)
+}
+crear_usuario ..> Usuario : crea
+
+class Alarma {
+  -estado : EstadoAlarma
+  +reconocer(usuario)
+  +condicion_terminada()
+}
+class EstadoAlarma {
+  <<abstract State>>
+  +reconocer(alarma, usuario)*
+  +condicion_terminada(alarma)*
+}
+class Activa
+class Reconocida
+class Resuelta
+EstadoAlarma <|-- Activa
+EstadoAlarma <|-- Reconocida
+EstadoAlarma <|-- Resuelta
+Alarma o-- EstadoAlarma
+class GestorAlarmas {
+  +evaluar(zona)
+  +reconocer(id, usuario)
+}
+GestorAlarmas o-- "0..*" Alarma
+GestorAlarmas ..> Usuario : exige RECONOCER_ALARMA
+
+class InvernaderoError {
+  <<exception>>
+}
+class LecturaInvalidaError
+class ActuadorAveriadoError
+class PermisoDenegadoError
+class CredencialesInvalidasError
+class BaseDatosError
+class TransicionAlarmaError
+class HorarioInvalidoError
+InvernaderoError <|-- LecturaInvalidaError
+InvernaderoError <|-- ActuadorAveriadoError
+InvernaderoError <|-- PermisoDenegadoError
+InvernaderoError <|-- CredencialesInvalidasError
+InvernaderoError <|-- BaseDatosError
+InvernaderoError <|-- TransicionAlarmaError
+InvernaderoError <|-- HorarioInvalidoError

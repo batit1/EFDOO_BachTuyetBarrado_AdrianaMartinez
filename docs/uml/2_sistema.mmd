@@ -1,0 +1,92 @@
+classDiagram
+direction LR
+class Invernadero {
+  <<Facade>>
+  +iniciar()
+  +detener()
+  +autenticar(nombre, password) Usuario
+  +instantanea() list
+  +alarmas() list
+  +lecturas(zona, variable, n) list
+  +simular(usuario, zona, variable, delta)
+  +forzar_riego(usuario, zona)
+  +reconocer_alarma(id, usuario)
+  +configurar_horario(usuario, inicio, fin)
+  +mover_zona(usuario, zona, x, y)
+}
+class ConstructorZona {
+  <<Builder>>
+  +cultivo(perfil)
+  +sensor_temperatura(base)
+  +sensor_humedad(base)
+  +sensor_luz(pico)
+  +ventilacion()
+  +riego()
+  +iluminacion()
+  +construir() Zona
+}
+class Simulador {
+  -cola : Queue
+  +iniciar()
+  +detener()
+  +instantanea() list
+  -_bucle_sensor()
+  -_bucle_consumidor()
+}
+class GestorAlarmas {
+  +evaluar(zona)
+  +reconocer(id, usuario)
+}
+class GestorHorario {
+  +horario Horario
+  +en_horario() bool
+  +establecer(usuario, inicio, fin)
+}
+class Horario {
+  <<dataclass frozen>>
+  +inicio
+  +fin
+  +incluye(hora) bool
+}
+class BusEventos {
+  <<Observer>>
+  +suscribir(tipo, callback)
+  +publicar(tipo, datos)
+}
+class Repositorio {
+  <<Singleton>>
+  +instancia()$ Repositorio
+  +guardar_lectura()
+  +ultimas_lecturas()
+  +crear_alarma()
+  +obtener_config()
+  +guardar_config()
+  +registrar_evento()
+}
+class SQLite {
+  <<database>>
+  usuarios
+  lecturas
+  alarmas
+  eventos
+  configuracion
+}
+class Zona
+class ServicioAuth {
+  +autenticar() Usuario
+  +sembrar_usuarios()
+}
+Invernadero *-- Simulador
+Invernadero *-- GestorAlarmas
+Invernadero *-- GestorHorario
+Invernadero *-- BusEventos
+Invernadero *-- ServicioAuth
+Invernadero ..> ConstructorZona : usa
+ConstructorZona ..> Zona : construye
+Simulador o-- "5" Zona
+Simulador --> GestorAlarmas : evalúa zonas
+Simulador --> BusEventos : publica
+GestorAlarmas --> BusEventos : publica
+GestorHorario --> Horario
+Repositorio --> SQLite
+note for Repositorio "Lo usan Simulador, GestorAlarmas, GestorHorario y ServicioAuth"

@@ -1,0 +1,32 @@
+flowchart TB
+subgraph NAV[Navegador]
+  P1[Panel / plano interactivo]
+  P2[Histórico]
+  P3[Alarmas]
+  P4[Iluminación - horario]
+  P0[Login]
+end
+subgraph UI[Capa de presentación - ui/ NiceGUI]
+  PAG[paginas: login, panel, historial, alarmas, iluminacion]
+  PL[plano.py: SVG, zoom y arrastre]
+  SES[sesion.py: usuario en app.storage.user]
+end
+subgraph NEG[Capa de negocio - core/ y auth/]
+  FAC[Invernadero - Facade]
+  SIM[Simulador]
+  ZON[Zonas, sensores y actuadores]
+  ALA[GestorAlarmas - State]
+  HOR[GestorHorario]
+  BUS[BusEventos - Observer]
+  AUT[Usuarios y roles]
+end
+subgraph DAT[Capa de datos - db/]
+  REP[Repositorio - Singleton]
+  SQL[(SQLite)]
+end
+NAV --> UI --> FAC
+FAC --> SIM & ALA & HOR & AUT
+SIM --> ZON
+SIM --> BUS
+ALA --> BUS
+SIM & ALA & HOR & AUT --> REP --> SQL
