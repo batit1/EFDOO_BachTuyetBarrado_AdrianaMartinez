@@ -92,17 +92,22 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
     dialogo.open()
 
 
+def _dibujo() -> str:
+    return plano.svg_plano(invernadero.instantanea(), invernadero.posiciones_zonas())
+
+
 @ui.page("/")
 def panel() -> None:
     usuario = exigir_sesion()
     if usuario is None:
         return
-    plano.preparar_pagina()
+    puede_mover = usuario.puede(CONFIGURAR)
+    plano.preparar_pagina(editable=puede_mover)
 
     with marco("Plano del invernadero", usuario):
         with ui.element("div").classes("plano-visor w-full"):
             with ui.element("div").classes("plano-lienzo"):
-                dibujo = ui.html(plano.svg_plano(invernadero.instantanea()), sanitize=False)
+                dibujo = ui.html(_dibujo(), sanitize=False)
             with ui.column().classes("absolute-top-right q-ma-sm gap-1").style("z-index: 10"):
                 ui.button(
                     icon="add", on_click=lambda: ui.run_javascript("planoZoom(1.25)")
@@ -115,13 +120,36 @@ def panel() -> None:
                     on_click=lambda: ui.run_javascript("planoReset()"),
                 ).props("round dense color=primary")
 
-        ui.label(
-            "Pulsa una zona para ver su detalle. Rueda del ratón para el zoom; "
-            "arrastra para mover el plano."
-        ).classes("text-sm text-gray-500")
+        ayuda = (
+            "Pulsa una zona para ver su detalle. Ctrl (⌘ en Mac) + rueda del ratón para el zoom; "
+            "arrastra el fondo para mover el plano."
+        )
+        if puede_mover:
+            ayuda += " Como administrador, arrastra una zona para recolocarla: la posición se guarda."
+        with ui.row().classes("w-full items-center justify-between"):
+            ui.label(ayuda).classes("text-sm text-gray-500")
+            if puede_mover:
+                ui.button("Restablecer posiciones", icon="restart_alt",
+                          on_click=lambda: restablecer()).props("flat dense")
+
+    def mover(e) -> None:
+        try:
+            invernadero.mover_zona(usuario, e.args["id"], e.args["x"], e.args["y"])
+        except (InvernaderoError, ValueError) as error:
+            ui.notify(str(error), type="negative")
+
+    def restablecer() -> None:
+        try:
+            invernadero.restablecer_posiciones(usuario)
+        except InvernaderoError as error:
+            ui.notify(str(error), type="negative")
+        else:
+            ui.notify("Posiciones restablecidas", type="positive")
+            dibujo.set_content(_dibujo())
 
     ui.on("zona_click", lambda e: _abrir_detalle(e.args["id"], usuario))
-    ui.timer(1.0, lambda: dibujo.set_content(plano.svg_plano(invernadero.instantanea())))
+    ui.on("zona_mover", mover)
+    ui.timer(1.0, lambda: dibujo.set_content(_dibujo()))
 
 
 @ui.page("/historial")
