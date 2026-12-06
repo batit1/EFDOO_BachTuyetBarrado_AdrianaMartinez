@@ -1,35 +1,45 @@
 """Plano del invernadero: dibujo SVG, estilos y zoom/arrastre con el ratón."""
 
+from datetime import datetime
+
 from nicegui import ui
 
+# Color de cabecera de cada cultivo
+COLOR_CULTIVO = {"Tomate": "#e53935", "Lechuga": "#7cb342", "Zanahoria": "#fb8c00",
+                 "Pimiento": "#2e9e4f", "Fresa": "#d81b60"}
 EMOJI_CULTIVO = {"Tomate": "🍅", "Lechuga": "🥬", "Zanahoria": "🥕", "Pimiento": "🫑", "Fresa": "🍓"}
 
+_ahora = datetime.now  # se puede sustituir en pruebas
+
 # Medidas del plano (unidades del dibujo SVG)
-ANCHO_PLANO, ALTO_PLANO = 1000, 560
-ANCHO_ZONA, ALTO_ZONA = 310, 230
+ANCHO_PLANO, ALTO_PLANO = 1000, 600
+ANCHO_ZONA, ALTO_ZONA = 310, 262
 BORDE = 20  # margen entre la pared del invernadero y las zonas
 COLUMNAS = 3
 
 CSS = """
 <style>
-.plano-visor { position: relative; overflow: hidden; border-radius: 12px;
-               border: 1px solid #a5d6a7; background: #f9fbe7; touch-action: none;
-               cursor: grab; user-select: none; }
+.plano-visor { position: relative; overflow: hidden; border-radius: 14px;
+               border: 1px solid #a5d6a7; background: #dcedc8; touch-action: none;
+               cursor: grab; user-select: none; box-shadow: 0 4px 18px rgba(0,0,0,.15); }
 .plano-visor:active { cursor: grabbing; }
 .plano-lienzo { transform-origin: 0 0; }
 .plano-lienzo svg { width: 100%; height: auto; display: block; }
-.zona { cursor: pointer; }
-.zona rect.base { stroke: #2e7d32; stroke-width: 3; transition: filter .2s; }
-.zona:hover rect.base { filter: brightness(0.93); stroke-width: 5; }
-.zona-ok rect.base { fill: #c8e6c9; }
-.zona-alerta rect.base { fill: #ffcdd2; stroke: #c62828; animation: pulso 1.2s ease-in-out infinite; }
+.zona { cursor: pointer; transition: filter .2s; }
+.zona .sombra { fill: rgba(0,0,0,.18); filter: blur(5px); }
+.zona rect.base { stroke: #2e7d32; stroke-width: 2.5; fill: #fcfdf9; }
+.zona:hover { filter: brightness(1.04) drop-shadow(0 6px 10px rgba(0,0,0,.25)); }
+.zona:hover rect.base { stroke-width: 4; }
+.zona-alerta rect.base { stroke: #c62828; stroke-width: 3.5; animation: pulso 1.2s ease-in-out infinite; }
 .giro { transform-box: fill-box; transform-origin: center; animation: giro 0.8s linear infinite; }
 .gota { animation: caer 1.1s linear infinite; }
-.apagado { opacity: 0.3; }
+.brillo { animation: brillar 1.6s ease-in-out infinite; }
+.apagado { opacity: 0.35; }
 @keyframes giro { to { transform: rotate(360deg); } }
 @keyframes caer { 0% { transform: translateY(0); opacity: 0; } 30% { opacity: 1; }
-                  100% { transform: translateY(40px); opacity: 0; } }
-@keyframes pulso { 50% { fill: #ef9a9a; } }
+                  100% { transform: translateY(30px); opacity: 0; } }
+@keyframes pulso { 50% { fill: #ffd9d6; } }
+@keyframes brillar { 50% { opacity: .55; } }
 </style>
 """
 
@@ -133,76 +143,189 @@ def texto_estado_riego(riego: dict) -> str:
 def posicion_defecto(indice: int) -> tuple:
     """Reparto en cuadrícula: 3 zonas por fila."""
     columna, fila = indice % COLUMNAS, indice // COLUMNAS
-    return (BORDE + columna * (ANCHO_ZONA + 15), BORDE + fila * (ALTO_ZONA + 25))
+    return (BORDE + columna * (ANCHO_ZONA + 15), BORDE + fila * (ALTO_ZONA + 20))
+
+
+def _limitar(x: float, y: float) -> tuple:
+    """Mantiene la zona dentro del invernadero (por si cambian las medidas)."""
+    return (min(max(x, BORDE), ANCHO_PLANO - BORDE - ANCHO_ZONA),
+            min(max(y, BORDE), ALTO_PLANO - BORDE - ALTO_ZONA))
+
+
+def _barra(y: int, icono: str, valor, minimo: float, maximo: float,
+           texto: str, esperado: bool = False) -> str:
+    """Barra con la franja ideal en verde y un marcador con el valor actual."""
+    ancho, x0 = 142, 42
+    margen = (maximo - minimo) * 0.6
+    bajo, alto = minimo - margen, maximo + margen
+
+    def fraccion(v: float) -> float:
+        return min(1.0, max(0.0, (v - bajo) / (alto - bajo)))
+
+    ideal_x = x0 + ancho * fraccion(minimo)
+    ideal_w = ancho * (fraccion(maximo) - fraccion(minimo))
+    marcador = ""
+    if valor is not None:
+        dentro = minimo <= valor <= maximo
+        color = "#2e7d32" if dentro else ("#90a4ae" if esperado else "#c62828")
+        marcador = (f'<circle cx="{x0 + ancho * fraccion(valor):.1f}" cy="{y}" r="7" '
+                    f'fill="{color}" stroke="#fff" stroke-width="2"/>')
+    return f"""
+      <text x="14" y="{y + 5}" font-size="15">{icono}</text>
+      <rect x="{x0}" y="{y - 4}" width="{ancho}" height="8" rx="4" fill="#e3e8e0"/>
+      <rect x="{ideal_x:.1f}" y="{y - 4}" width="{ideal_w:.1f}" height="8" rx="4" fill="#a5d6a7"/>
+      {marcador}
+      <text x="{x0 + ancho + 12}" y="{y + 5}" font-size="13" font-weight="bold" fill="#1b1b1b">{texto}</text>"""
+
+
+def _dispositivo(cx: int, icono: str, nombre: str, estado: str, encendido: bool,
+                 giro: bool = False, extra: str = "") -> str:
+    clase = "giro" if (encendido and giro) else ("" if encendido else "apagado")
+    color = "#2e7d32" if encendido else "#78909c"
+    return f"""
+      {extra}
+      <text class="{clase}" x="{cx}" y="228" font-size="24" text-anchor="middle">{icono}</text>
+      <text x="{cx}" y="244" font-size="11" font-weight="bold" text-anchor="middle" fill="#37474f">{nombre}</text>
+      <text x="{cx}" y="257" font-size="10.5" text-anchor="middle" fill="{color}">{estado}</text>"""
 
 
 def _zona_svg(zona: dict, x: float, y: float) -> str:
     normal = zona["estado"] == "Normal"
     clase = "zona-ok" if normal else "zona-alerta"
     color_estado = "#2e7d32" if normal else "#c62828"
+    color = COLOR_CULTIVO.get(zona["cultivo"], "#43a047")
     emoji = EMOJI_CULTIVO.get(zona["cultivo"], "🌱")
+    en_horario = zona.get("en_horario", True)
 
-    temp, unidad_t = zona["lecturas"].get("temperatura", (None, "°C"))
-    hum, unidad_h = zona["lecturas"].get("humedad", (None, "%"))
-    luz, unidad_l = zona["lecturas"].get("luz", (None, "lux"))
-    texto_l = "—" if luz is None else f"{luz:,.0f} {unidad_l}".replace(",", ".")
-    texto_t = "—" if temp is None else f"{temp:g} {unidad_t}"
-    texto_h = "—" if hum is None else f"{hum:g} {unidad_h}"
+    lecturas, rangos = zona["lecturas"], zona["rangos"]
+    temp = lecturas.get("temperatura", (None, "°C"))[0]
+    hum = lecturas.get("humedad", (None, "%"))[0]
+    luz = lecturas.get("luz", (None, "lux"))[0]
+    texto_t = "—" if temp is None else f"{temp:g} °C"
+    texto_h = "—" if hum is None else f"{hum:g} %"
+    texto_l = "—" if luz is None else f"{luz:,.0f} lux".replace(",", ".")
 
     actuadores = {a["nombre"]: a for a in zona["actuadores"]}
     vent = actuadores.get("Ventilación", {"estado": "Apagado"})
     riego = actuadores.get("Riego", {"estado": "Apagado", "manual": False})
-    vent_on = vent["estado"] == "Activo"
-    estado_vent = {"Activo": "activa", "Apagado": "apagada", "Averiado": "averiada"}[vent["estado"]]
-    riego_on = riego["estado"] == "Activo"
-    etiqueta_riego = texto_estado_riego(riego)
     lampara = actuadores.get("Iluminación", {"estado": "Apagado"})
+    vent_on, riego_on = vent["estado"] == "Activo", riego["estado"] == "Activo"
     lampara_on = lampara["estado"] == "Activo"
-    if lampara_on:
-        etiqueta_luz = "activa"
-    elif lampara["estado"] == "Averiado":
-        etiqueta_luz = "averiada"
-    elif not zona.get("en_horario", True):
-        etiqueta_luz = "fuera de horario"
+
+    estado_vent = {"Activo": "activa", "Apagado": "apagada", "Averiado": "averiada"}[vent["estado"]]
+    if riego_on:
+        estado_riego = "manual" if riego["manual"] else "activo"
     else:
-        etiqueta_luz = "apagada"
+        estado_riego = riego["estado"].lower()
+    if lampara_on:
+        estado_luz = "activa"
+    elif lampara["estado"] == "Averiado":
+        estado_luz = "averiada"
+    elif not en_horario:
+        estado_luz = "fuera de horario"
+    else:
+        estado_luz = "apagada"
 
     gotas = "".join(
-        f'<text class="gota" x="{x_gota}" y="140" font-size="16" '
+        f'<text class="gota" x="{cx}" y="198" font-size="11" '
         f'style="animation-delay: {retraso}s">💧</text>'
-        for x_gota, retraso in ((200, 0), (232, 0.4), (264, 0.8))
+        for cx, retraso in ((138, 0), (155, 0.4), (172, 0.8))
     ) if riego_on else ""
+    brillo = ('<circle class="brillo" cx="258" cy="220" r="19" fill="url(#brillo)"/>'
+              if lampara_on else "")
+
+    cultivos = "".join(
+        f'<text x="{16 + i * 47 + desplazamiento}" y="{fila}" font-size="21">{emoji}</text>'
+        for fila, desplazamiento, cuantos in ((93, 0, 6), (113, 23, 5)) for i in range(cuantos)
+    )
+    aviso = ('<circle cx="288" cy="22" r="11" fill="#c62828"/>'
+             '<text x="288" y="27" font-size="15" font-weight="bold" fill="#fff" '
+             'text-anchor="middle">!</text>') if not normal else ""
+
+    def rango(variable, por_defecto):
+        return rangos.get(variable, por_defecto)
+
+    barras = (
+        _barra(140, "🌡", temp, *rango("temperatura", (0, 1)), texto_t)
+        + _barra(164, "💧", hum, *rango("humedad", (0, 1)), texto_h)
+        + _barra(188, "☀️", luz, *rango("luz", (0, 1)), texto_l,
+                 esperado=(not en_horario))
+    )
 
     return f"""
     <g class="zona {clase}" data-zona="{zona['id']}" transform="translate({x:g},{y:g})">
-      <rect class="base" x="0" y="0" width="{ANCHO_ZONA}" height="{ALTO_ZONA}" rx="14"/>
-      <text x="16" y="34" font-size="21" font-weight="bold" fill="#1b1b1b">{emoji} {zona['nombre']}</text>
-      <text x="16" y="60" font-size="16" font-weight="bold" fill="{color_estado}">● {zona['estado']}</text>
-      <line x1="16" y1="74" x2="{ANCHO_ZONA - 16}" y2="74" stroke="#2e7d32" opacity=".25"/>
-      <text x="16" y="104" font-size="18" fill="#1b1b1b">🌡 {texto_t}</text>
-      <text x="160" y="104" font-size="18" fill="#1b1b1b">💧 {texto_h}</text>
-      <text x="16" y="132" font-size="18" fill="#1b1b1b">☀️ {texto_l}</text>
-      <text class="{'giro' if vent_on else 'apagado'}" x="16" y="168" font-size="20">🌀</text>
-      <text x="46" y="168" font-size="15" fill="#1b1b1b">Ventilación {estado_vent}</text>
-      {gotas}
-      <text class="{'' if riego_on else 'apagado'}" x="16" y="192" font-size="20">🚿</text>
-      <text x="46" y="192" font-size="15" fill="#1b1b1b">Riego {etiqueta_riego}</text>
-      <text class="{'' if lampara_on else 'apagado'}" x="16" y="216" font-size="20">💡</text>
-      <text x="46" y="216" font-size="15" fill="#1b1b1b">Iluminación {etiqueta_luz}</text>
+      <rect class="sombra" x="4" y="8" width="{ANCHO_ZONA}" height="{ALTO_ZONA}" rx="16"/>
+      <rect class="base" x="0" y="0" width="{ANCHO_ZONA}" height="{ALTO_ZONA}" rx="16"/>
+      <path d="M1.5 16 A14.5 14.5 0 0 1 16 1.5 H{ANCHO_ZONA - 16} A14.5 14.5 0 0 1 {ANCHO_ZONA - 1.5} 16 V44 H1.5 Z"
+            fill="{color}"/>
+      <text x="16" y="31" font-size="21" font-weight="bold" fill="#ffffff">{emoji} {zona['nombre']}</text>
+      {aviso}
+      <text x="16" y="62" font-size="13" font-weight="bold" fill="{color_estado}">● {zona['estado']}</text>
+      <rect x="10" y="70" width="{ANCHO_ZONA - 20}" height="56" rx="10" fill="url(#tierra)"/>
+      {cultivos}
+      {barras}
+      {_dispositivo(52, "🌀", "Ventilación", estado_vent, vent_on, giro=True)}
+      {_dispositivo(155, "🚿", "Riego", estado_riego, riego_on, extra=gotas)}
+      {_dispositivo(258, "💡", "Iluminación", estado_luz, lampara_on, extra=brillo)}
     </g>"""
 
 
-def svg_plano(zonas: list, posiciones: dict = None) -> str:
+def _tarjeta_clima(x: float, y: float, horario: dict) -> str:
+    """Tarjeta informativa: día o noche y horario de iluminación."""
+    ahora = _ahora()
+    dia = 7 <= ahora.hour < 19
+    dentro = horario.get("en_horario", True) if horario else True
+    return f"""
+    <g transform="translate({x:g},{y:g})" pointer-events="none">
+      <rect x="0" y="0" width="{ANCHO_ZONA}" height="{ALTO_ZONA}" rx="16" fill="{'#e3f2fd' if dia else '#1a237e'}"
+            opacity="{'.55' if dia else '.8'}" stroke="{'#90caf9' if dia else '#3949ab'}" stroke-width="2"/>
+      <text x="{ANCHO_ZONA / 2}" y="100" font-size="56" text-anchor="middle">{'☀️' if dia else '🌙'}</text>
+      <text x="{ANCHO_ZONA / 2}" y="140" font-size="20" font-weight="bold" text-anchor="middle"
+            fill="{'#1b1b1b' if dia else '#ffffff'}">{'Día' if dia else 'Noche'} · {ahora:%H:%M}</text>
+      <text x="{ANCHO_ZONA / 2}" y="170" font-size="14" text-anchor="middle"
+            fill="{'#37474f' if dia else '#c5cae9'}">Iluminación: {horario['inicio'] if horario else '—'} – {horario['fin'] if horario else '—'}</text>
+      <text x="{ANCHO_ZONA / 2}" y="192" font-size="13" text-anchor="middle"
+            fill="{'#2e7d32' if dentro and dia else ('#c5cae9' if not dia else '#78909c')}">{'dentro de horario' if dentro else 'fuera de horario'}</text>
+    </g>"""
+
+
+def svg_plano(zonas: list, posiciones: dict = None, horario: dict = None) -> str:
     """Dibuja el invernadero. 'posiciones' = {id_zona: (x, y)} guardadas por el administrador."""
     posiciones = posiciones or {}
     zonas_svg = "".join(
-        _zona_svg(zona, *posiciones.get(zona["id"], posicion_defecto(i)))
+        _zona_svg(zona, *_limitar(*posiciones.get(zona["id"], posicion_defecto(i))))
         for i, zona in enumerate(zonas)
     )
+    hueco = posicion_defecto(len(zonas))
+    clima = _tarjeta_clima(*hueco, horario) if len(zonas) < 6 else ""
+    noche = not (7 <= _ahora().hour < 19)
+    velo = (f'<rect x="6" y="6" width="{ANCHO_PLANO - 12}" height="{ALTO_PLANO - 12}" rx="18" '
+            'fill="#0d1b4a" opacity=".22" pointer-events="none"/>') if noche else ""
     return f"""
     <svg viewBox="0 0 {ANCHO_PLANO} {ALTO_PLANO}" xmlns="http://www.w3.org/2000/svg"
          font-family="Roboto, sans-serif">
-      <rect x="6" y="6" width="{ANCHO_PLANO - 12}" height="{ALTO_PLANO - 12}" rx="16"
-            fill="#f1f8e9" stroke="#2e7d32" stroke-width="6"/>
+      <defs>
+        <linearGradient id="suelo" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#e8f5e9"/><stop offset="1" stop-color="#c5e1a5"/>
+        </linearGradient>
+        <linearGradient id="tierra" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#8d6e63"/><stop offset="1" stop-color="#5d4037"/>
+        </linearGradient>
+        <radialGradient id="brillo">
+          <stop offset="0" stop-color="#fff59d" stop-opacity=".95"/>
+          <stop offset="1" stop-color="#fff59d" stop-opacity="0"/>
+        </radialGradient>
+        <pattern id="baldosas" width="50" height="50" patternUnits="userSpaceOnUse">
+          <path d="M50 0 H0 V50" fill="none" stroke="#2e7d32" stroke-opacity=".08" stroke-width="1.5"/>
+        </pattern>
+      </defs>
+      <rect x="6" y="6" width="{ANCHO_PLANO - 12}" height="{ALTO_PLANO - 12}" rx="18"
+            fill="url(#suelo)" stroke="#78909c" stroke-width="10"/>
+      <rect x="11" y="11" width="{ANCHO_PLANO - 22}" height="{ALTO_PLANO - 22}" rx="14"
+            fill="url(#baldosas)"/>
+      <rect x="{ANCHO_PLANO / 2 - 60}" y="{ALTO_PLANO - 14}" width="120" height="10" rx="3" fill="#8d6e63"/>
+      <text x="{ANCHO_PLANO / 2}" y="{ALTO_PLANO - 18}" font-size="11" fill="#546e7a" text-anchor="middle">ENTRADA</text>
+      {clima}
       {zonas_svg}
+      {velo}
     </svg>"""

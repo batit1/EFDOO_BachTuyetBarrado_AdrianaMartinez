@@ -93,7 +93,8 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
 
 
 def _dibujo() -> str:
-    return plano.svg_plano(invernadero.instantanea(), invernadero.posiciones_zonas())
+    return plano.svg_plano(invernadero.instantanea(), invernadero.posiciones_zonas(),
+                           invernadero.horario_iluminacion())
 
 
 @ui.page("/")
