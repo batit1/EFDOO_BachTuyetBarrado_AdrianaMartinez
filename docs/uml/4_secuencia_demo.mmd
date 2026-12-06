@@ -1,0 +1,29 @@
+sequenceDiagram
+autonumber
+participant A as Administrador (navegador)
+participant UI as UI NiceGUI
+participant F as Invernadero (Facade)
+participant S as Sensor de luz (hilo)
+participant C as Consumidor (hilo)
+participant Z as Zona
+participant G as GestorAlarmas
+participant DB as SQLite
+A->>UI: Simular prueba (Luz, -40000)
+UI->>F: simular(usuario, zona, "luz", -40000)
+F->>S: forzar(delta, gradual=True)
+loop cada segundo
+  S->>S: leer() y validar()
+  S->>C: lectura en la cola
+  C->>DB: guardar_lectura()
+  C->>Z: aplicar_automatismos()
+  Note over Z: luz < mínimo y dentro de horario<br/>→ Iluminación.encender()
+  C->>G: evaluar(zona)
+  G->>DB: crear_alarma() si la lámpara no basta
+end
+A->>UI: Histórico → Luz
+UI->>F: lecturas(zona, "luz")
+F->>DB: ultimas_lecturas()
+DB-->>A: gráfica con las lecturas guardadas
+A->>UI: Reconocer alarma
+UI->>F: reconocer_alarma(id, usuario)
+F->>G: Activa → Reconocida (feedback del usuario)

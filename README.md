@@ -1,1 +1,49 @@
-# EFDOO_invernadero
+# 🌱 Invernadero inteligente (EFDOO — Desarrollo Orientado a Objetos)
+
+Aplicación web en Python para supervisar y controlar un invernadero con cinco zonas de cultivo
+(tomates, lechugas, zanahorias, pimientos y fresas). Interfaz con **NiceGUI**, datos en **SQLite**.
+
+## Cómo ejecutarla
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate          # En Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python app.py
+```
+
+Abre <http://localhost:8080>. La base de datos (`data/invernadero.db`) se crea sola la primera vez.
+
+## Cuentas de prueba
+
+| Usuario     | Contraseña     | Rol           | Puede                                                              |
+|-------------|----------------|---------------|--------------------------------------------------------------------|
+| `admin`     | `admin123`     | Administrador | Todo: simular, forzar riego, reconocer alarmas, horario, mover zonas |
+| `operario`  | `operario123`  | Operario      | Ver, reconocer alarmas y forzar riego                              |
+| `visitante` | `visitante123` | Visitante     | Solo ver                                                           |
+
+## Qué hace
+
+- **Panel (plano):** plano rectangular del invernadero con cada zona en tiempo real (temperatura, humedad,
+  luz, ventilación, riego e iluminación). Pulsa una zona para ver su detalle. Ctrl/⌘ + rueda = zoom;
+  arrastra el fondo para mover el plano. El administrador puede arrastrar las zonas y la posición se guarda.
+- **Automatismos:** ventilación (calor), riego (sequedad) e iluminación (falta de luz, solo dentro del horario),
+  con histéresis para que no parpadeen.
+- **Histórico:** gráfica con zoom de las lecturas guardadas en SQLite (temperatura, humedad y luz).
+- **Alarmas:** se generan al salir de rango y **esperan el feedback del usuario** (Activa → Reconocida → Resuelta).
+- **Iluminación (administrador):** horario de encendido, guardado en SQLite. Fuera de horario la oscuridad es
+  normal y no genera alarma.
+- **Simulación (administrador, en Alarmas):** provoca lecturas anómalas para probar alarmas y automatismos.
+
+## Demo sugerida (2 minutos)
+
+1. Entra como `admin`; abre el plano y pulsa una zona.
+2. En **Alarmas**, elige zona + «Temperatura» → *Simular prueba*: sube el calor, arranca la ventilación y salta la alarma.
+3. Elige «Luz» → *Simular prueba*: baja la luz, se enciende la iluminación y la lectura queda en **Histórico → Luz**.
+4. Entra como `operario`, reconoce la alarma (feedback del usuario) y comprueba que `visitante` no puede.
+5. En **Iluminación** cambia el horario y mira cómo el sistema lo respeta. Arrastra una zona y recarga: se queda.
+
+## Documentación
+
+- [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md): resumen de arquitectura, pilares de la POO, patrones y concurrencia.
+- [`docs/uml/`](docs/uml): diagramas UML (clases, secuencia y arquitectura) en `.png` y su código fuente Mermaid `.mmd`.
