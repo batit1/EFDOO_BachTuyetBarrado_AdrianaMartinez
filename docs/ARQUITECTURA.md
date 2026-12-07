@@ -110,7 +110,9 @@ permiso del usuario en el servidor (`usuario.exigir(...)`), no solo en la interf
 
 ## 11. Pruebas automáticas
 
-La carpeta `tests/` contiene 60 tests con `unittest` (`python -m unittest discover -s tests -t .`). Cada test
-usa una base de datos SQLite en memoria y un reloj simulado, así que son rápidos y repetibles. Comprueban la
+La carpeta `tests/` contiene 71 tests con `unittest` (`python -m unittest discover -s tests -t .`). Los tests de negocio
+usan una base de datos SQLite en memoria y un reloj simulado, así que son rápidos y repetibles. Comprueban la
 histeresis de los actuadores, el horario (incluido el que cruza la medianoche), el riego programado, el ciclo
-de vida de las alarmas, los permisos por rol y el repositorio.
+de vida de las alarmas, los permisos por rol y el repositorio. Las pruebas de presentación comprueban
+los resúmenes, mensajes de estado, rango del gráfico y SVG. La comprobación opcional en navegador
+se describe en [`MEJORAS_UX.md`](MEJORAS_UX.md).
