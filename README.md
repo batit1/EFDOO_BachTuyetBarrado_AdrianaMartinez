@@ -73,4 +73,5 @@ autenticación, registro, catálogo de cultivos y aislamiento entre huertos. Usa
 ## Documentación
 
 - [`docs/ARQUITECTURA.md`](docs/ARQUITECTURA.md): resumen de arquitectura, pilares de la POO, patrones y concurrencia.
+- [`docs/MEJORAS_UX.md`](docs/MEJORAS_UX.md): mejoras de interfaz, pruebas y pasos para revisar los cambios en un Pull Request.
 - [`docs/uml/`](docs/uml): diagramas UML (clases, secuencia y arquitectura) en `.png` y su código fuente Mermaid `.mmd`.

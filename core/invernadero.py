@@ -142,6 +142,15 @@ class Invernadero:
         """Crea una cuenta nueva con su huerto vacío."""
         return self._auth.registrar(nombre, password)
 
+    def validar_registro(self, nombre: str, password: str) -> dict:
+        """Errores por campo, sin crear cuentas; registrar sigue siendo la autoridad."""
+        errores = {}
+        if not self._auth.NOMBRE_VALIDO.fullmatch((nombre or "").strip().lower()):
+            errores["nombre"] = "Usa de 3 a 20 letras, números o guiones bajos."
+        if len(password or "") < self._auth.MIN_PASSWORD:
+            errores["password"] = f"Usa al menos {self._auth.MIN_PASSWORD} caracteres."
+        return errores
+
     # --- Catálogo y zonas del huerto ---
     def catalogo(self) -> list:
         return [{"nombre": p.nombre, "emoji": p.emoji, "temp": (p.temp_min, p.temp_max),
@@ -150,6 +159,17 @@ class Invernadero:
 
     def zonas_de(self, huerto: str) -> list:
         return [z for z in self._simulador.zonas if z.huerto == huerto]
+
+    def capacidad_zonas(self, huerto: str) -> dict:
+        """Disponibilidad para la UI; anadir_zona vuelve a comprobar ambos límites."""
+        actuales = len(self.zonas_de(huerto))
+        motivo = ""
+        if actuales >= MAX_ZONAS_HUERTO:
+            motivo = f"Has llegado al máximo de {MAX_ZONAS_HUERTO} zonas."
+        elif len(self._simulador.zonas) >= MAX_ZONAS_TOTAL:
+            motivo = "El sistema ha alcanzado su capacidad de zonas."
+        return {"actuales": actuales, "maximo": MAX_ZONAS_HUERTO,
+                "puede_anadir": not motivo, "motivo": motivo}
 
     def _zona(self, huerto: str, zona_id: str) -> Zona:
         """La zona, solo si pertenece al huerto indicado."""

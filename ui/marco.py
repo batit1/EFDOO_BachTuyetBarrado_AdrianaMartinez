@@ -15,29 +15,68 @@ ENLACES = [
     ("Programación", "/programacion", "schedule", CONFIGURAR),
 ]
 
-@contextmanager
-def marco(titulo: str, usuario: Usuario):
+
+def configurar_tema():
+    """Tema compartido también por el login; los textos conservan contraste de noche."""
     ui.colors(primary="#2e7d32")
-    oscuro = ui.dark_mode(app.storage.user.get("oscuro", False))
+    ui.add_head_html("""<style>
+      .texto-secundario { color: #53625a; }
+      .body--dark .texto-secundario { color: #c4d2c8; }
+      .resumen-alerta { color: #b71c1c; }
+      .resumen-correcto { color: #2e7d32; }
+      .body--dark .resumen-alerta { color: #ff8a80; }
+      .body--dark .resumen-correcto { color: #a5d6a7; }
+      /* NiceGUI 4.1 sitúa los colores !important de Quasar en quasar_importants. */
+      @layer overrides {
+        .body--dark .q-expansion-item .q-item,
+        .body--dark .q-expansion-item .q-item__section,
+        .body--dark .q-expansion-item .q-item__label { color: #e8f5e9 !important; }
+        .body--dark .q-btn--outline,
+        .body--dark .q-field--focused .q-field__label { color: #a5d6a7 !important; }
+      }
+      .q-chip__icon { color: inherit; }
+      .menu-actual { background: rgba(255,255,255,.2); box-shadow: inset 0 -3px white; }
+      .boton-menu { min-width: 44px; min-height: 44px; }
+      @media (max-width: 639px) {
+        .menu-texto, .marca-texto, .usuario-texto { display: none; }
+        .cabecera { padding: 8px; gap: 4px; }
+        .cabecera .q-btn { padding: 8px; }
+      }
+    </style>""")
+    return ui.dark_mode(app.storage.user.get("oscuro", False))
+
+
+@contextmanager
+def marco(titulo: str, usuario: Usuario, ruta_actual: str = "/"):
+    oscuro = configurar_tema()
 
     def alternar_oscuro() -> None:
         oscuro.toggle()
         app.storage.user["oscuro"] = oscuro.value
 
-    with ui.header().classes("items-center justify-between"):
-        with ui.row().classes("items-center gap-2"):
-            ui.label("🌱 Invernadero").classes("text-xl font-bold mr-4")
+    with ui.header().classes("cabecera items-center justify-between gap-1"):
+        with ui.row().classes("items-center gap-1"):
+            ui.label("🌱 Invernadero").classes("marca-texto text-xl font-bold mr-4")
             for texto, ruta, icono, permiso in ENLACES:
                 if permiso is None or usuario.puede(permiso):
-                    with ui.button(texto, icon=icono,
-                                   on_click=lambda r=ruta: ui.navigate.to(r)).props("flat color=white"):
+                    with ui.button(icon=icono, on_click=lambda r=ruta: ui.navigate.to(r)) \
+                            .props(f'flat color=white aria-label="{texto}"') \
+                            .classes("boton-menu") as boton:
+                        ui.label(texto).classes("menu-texto ml-2")
+                        ui.tooltip(texto)
+                        if ruta == ruta_actual:
+                            boton.classes("menu-actual").props('aria-current="page"')
                         if ruta == "/alarmas":
                             contador = ui.badge("0", color="red").props("floating")
                             contador.set_visibility(False)
-        with ui.row().classes("items-center gap-2"):
-            ui.label(f"{usuario.nombre} · {usuario.rol}")
-            ui.button(icon="dark_mode", on_click=alternar_oscuro).props("flat round color=white")
-            ui.button(icon="logout", on_click=cerrar_sesion).props("flat round color=white")
+        with ui.row().classes("items-center gap-1"):
+            ui.label(f"{usuario.nombre} · {usuario.rol}").classes("usuario-texto")
+            ui.button(icon="dark_mode", on_click=alternar_oscuro) \
+                .props('flat round color=white aria-label="Cambiar modo claro u oscuro"') \
+                .tooltip("Cambiar modo claro u oscuro")
+            ui.button(icon="logout", on_click=cerrar_sesion) \
+                .props('flat round color=white aria-label="Cerrar sesión"') \
+                .tooltip(f"Cerrar sesión de {usuario.nombre} ({usuario.rol})")
 
     with ui.column().classes("w-full max-w-5xl mx-auto p-4 gap-4"):
         ui.label(titulo).classes("text-2xl font-bold")

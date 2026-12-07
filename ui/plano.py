@@ -1,6 +1,7 @@
 """Plano del invernadero: dibujo SVG, estilos y zoom/arrastre con el ratón."""
 
 from datetime import datetime
+from html import escape
 
 from nicegui import ui
 
@@ -25,6 +26,8 @@ CSS = """
 .zona rect.base { stroke: #2e7d32; stroke-width: 2.5; fill: #fcfdf9; }
 .zona:hover { filter: brightness(1.04) drop-shadow(0 6px 10px rgba(0,0,0,.25)); }
 .zona:hover rect.base { stroke-width: 4; }
+.zona:focus { outline: none; }
+.zona:focus rect.base { stroke: #1565c0; stroke-width: 5; }
 .zona-alerta rect.base { stroke: #c62828; stroke-width: 3.5; animation: pulso 1.2s ease-in-out infinite; }
 .giro { transform-box: fill-box; transform-origin: center; animation: giro 0.8s linear infinite; }
 .gota { animation: caer 1.1s linear infinite; }
@@ -35,6 +38,9 @@ CSS = """
                   100% { transform: translateY(30px); opacity: 0; } }
 @keyframes pulso { 50% { fill: #ffd9d6; } }
 @keyframes brillar { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .giro, .gota, .brillo, .zona-alerta rect.base { animation: none; }
+}
 </style>
 """
 
@@ -58,15 +64,55 @@ JS = r"""
     const el = document.querySelector(`[data-zona="${zona.id}"]`);
     if (el) el.setAttribute('transform', `translate(${zona.x},${zona.y})`);
   }
-  // El plano se redibuja cada segundo: mientras se arrastra (o justo tras soltar,
-  // hasta que el servidor confirma) se vuelve a poner la zona donde la dejó el usuario.
-  new MutationObserver(() => {
-    const z = moviendo || pendiente;
-    if (z) colocar(z);
-  }).observe(document.documentElement, { childList: true, subtree: true });
+  // Conserva los nodos: CSS mantiene la animación y el teclado mantiene el foco.
+  const clave = n => n.nodeType === 1 && (n.getAttribute('data-clave') || n.getAttribute('data-zona'));
+  function sincronizar(actual, nuevo) {
+    if (actual.nodeType !== 1) {
+      if (actual.nodeValue !== nuevo.nodeValue) actual.nodeValue = nuevo.nodeValue;
+      return;
+    }
+    const arrastrada = moviendo || pendiente;
+    for (const a of [...actual.attributes]) {
+      if (!nuevo.hasAttribute(a.name)) actual.removeAttribute(a.name);
+    }
+    for (const a of nuevo.attributes) {
+      if (a.name === 'transform' && arrastrada && actual.dataset.zona === arrastrada.id) continue;
+      if (actual.getAttribute(a.name) !== a.value) actual.setAttribute(a.name, a.value);
+    }
+    const anteriores = [...actual.childNodes], usados = new Set();
+    let cursor = actual.firstChild;
+    for (const hijo of nuevo.childNodes) {
+      const k = clave(hijo);
+      let existente = anteriores.find(n => !usados.has(n) && clave(n) === k &&
+        n.nodeType === hijo.nodeType && n.nodeName === hijo.nodeName);
+      if (existente) {
+        usados.add(existente);
+        if (existente !== cursor) actual.insertBefore(existente, cursor);
+        sincronizar(existente, hijo);
+      } else {
+        existente = hijo.cloneNode(true);
+        actual.insertBefore(existente, cursor);
+      }
+      cursor = existente.nextSibling;
+    }
+    for (const anterior of anteriores) if (!usados.has(anterior)) anterior.remove();
+  }
+  window.actualizarPlano = function (contenido) {
+    const actual = document.querySelector('.plano-lienzo svg');
+    if (!actual) return;
+    const documento = new DOMParser().parseFromString(contenido, 'image/svg+xml');
+    if (documento.querySelector('parsererror')) return;
+    sincronizar(actual, documento.documentElement);
+  };
 
   window.planoZoom = function (f) { escala = Math.min(4, Math.max(0.6, escala * f)); aplicar(); };
   window.planoReset = function () { escala = 1; x = 0; y = 0; aplicar(); };
+  document.addEventListener('keydown', e => {
+    const zona = e.target.closest('.plano-visor [data-zona]');
+    if (zona && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault(); emitEvent('zona_click', { id: zona.dataset.zona });
+    }
+  });
   document.addEventListener('wheel', e => {
     if (!e.target.closest('.plano-visor')) return;
     if (!(e.ctrlKey || e.metaKey)) return;  // sin Ctrl/Cmd la página hace scroll normal
@@ -118,6 +164,7 @@ JS = r"""
       if (z) emitEvent('zona_click', { id: z.dataset.zona });
     }
   });
+  document.addEventListener('pointercancel', () => { moviendo = null; panning = false; });
 })();
 </script>
 """
@@ -179,17 +226,19 @@ def _dispositivo(cx: int, icono: str, nombre: str, estado: str, encendido: bool,
     color = "#2e7d32" if encendido else "#78909c"
     return f"""
       {extra}
-      <text class="{clase}" x="{cx}" y="228" font-size="24" text-anchor="middle">{icono}</text>
+      <text data-clave="dispositivo-{cx}" class="{clase}" x="{cx}" y="228" font-size="24" text-anchor="middle">{icono}</text>
       <text x="{cx}" y="244" font-size="11" font-weight="bold" text-anchor="middle" fill="#37474f">{nombre}</text>
-      <text x="{cx}" y="257" font-size="10.5" text-anchor="middle" fill="{color}">{estado}</text>"""
+      <text x="{cx}" y="257" font-size="10.5" text-anchor="middle" fill="{color}">{escape(estado)}</text>"""
 
 
 def _zona_svg(zona: dict, x: float, y: float) -> str:
     normal = zona["estado"] == "Normal"
     clase = "zona-ok" if normal else "zona-alerta"
     color_estado = "#2e7d32" if normal else "#c62828"
-    color = zona.get("color", "#43a047")
-    emoji = zona.get("emoji", "🌱")
+    color = escape(zona.get("color", "#43a047"), quote=True)
+    emoji = escape(zona.get("emoji", "🌱"))
+    nombre = escape(zona["nombre"])
+    nombre_corto = escape(zona["nombre"][:17] + "…" if len(zona["nombre"]) > 18 else zona["nombre"])
     en_horario = zona.get("en_horario", True)
 
     lecturas, rangos = zona["lecturas"], zona["rangos"]
@@ -222,19 +271,19 @@ def _zona_svg(zona: dict, x: float, y: float) -> str:
         estado_luz = "apagada"
 
     gotas = "".join(
-        f'<text class="gota" x="{cx}" y="198" font-size="11" '
+        f'<text data-clave="gota-{cx}" class="gota" x="{cx}" y="198" font-size="11" '
         f'style="animation-delay: {retraso}s">💧</text>'
         for cx, retraso in ((138, 0), (155, 0.4), (172, 0.8))
     ) if riego_on else ""
-    brillo = ('<circle class="brillo" cx="258" cy="220" r="19" fill="url(#brillo)"/>'
+    brillo = ('<circle data-clave="brillo" class="brillo" cx="258" cy="220" r="19" fill="url(#brillo)"/>'
               if lampara_on else "")
 
     cultivos = "".join(
         f'<text x="{16 + i * 47 + desplazamiento}" y="{fila}" font-size="21">{emoji}</text>'
         for fila, desplazamiento, cuantos in ((93, 0, 6), (113, 23, 5)) for i in range(cuantos)
     )
-    aviso = ('<circle cx="288" cy="22" r="11" fill="#c62828"/>'
-             '<text x="288" y="27" font-size="15" font-weight="bold" fill="#fff" '
+    aviso = ('<circle data-clave="aviso" cx="288" cy="22" r="11" fill="#c62828"/>'
+             '<text data-clave="aviso-texto" x="288" y="27" font-size="15" font-weight="bold" fill="#fff" '
              'text-anchor="middle">!</text>') if not normal else ""
 
     def rango(variable, por_defecto):
@@ -248,14 +297,16 @@ def _zona_svg(zona: dict, x: float, y: float) -> str:
     )
 
     return f"""
-    <g class="zona {clase}" data-zona="{zona['id']}" transform="translate({x:g},{y:g})">
+    <g class="zona {clase}" data-zona="{escape(zona['id'], quote=True)}" transform="translate({x:g},{y:g})"
+       tabindex="0" role="button" aria-label="Ver detalle de {nombre}">
+      <title>{nombre} · {escape(zona['estado'])}</title>
       <rect class="sombra" x="4" y="8" width="{ANCHO_ZONA}" height="{ALTO_ZONA}" rx="16"/>
-      <rect class="base" x="0" y="0" width="{ANCHO_ZONA}" height="{ALTO_ZONA}" rx="16"/>
+      <rect data-clave="base" class="base" x="0" y="0" width="{ANCHO_ZONA}" height="{ALTO_ZONA}" rx="16"/>
       <path d="M1.5 16 A14.5 14.5 0 0 1 16 1.5 H{ANCHO_ZONA - 16} A14.5 14.5 0 0 1 {ANCHO_ZONA - 1.5} 16 V44 H1.5 Z"
             fill="{color}"/>
-      <text x="16" y="31" font-size="21" font-weight="bold" fill="#ffffff">{emoji} {zona['nombre']}</text>
+      <text x="16" y="31" font-size="21" font-weight="bold" fill="#ffffff">{emoji} {nombre_corto}</text>
       {aviso}
-      <text x="16" y="62" font-size="13" font-weight="bold" fill="{color_estado}">● {zona['estado']}</text>
+      <text x="16" y="62" font-size="13" font-weight="bold" fill="{color_estado}">● {escape(zona['estado'])}</text>
       <rect x="10" y="70" width="{ANCHO_ZONA - 20}" height="56" rx="10" fill="url(#tierra)"/>
       {cultivos}
       {barras}
@@ -271,7 +322,7 @@ def _tarjeta_clima(x: float, y: float, horario: dict) -> str:
     dia = 7 <= ahora.hour < 19
     dentro = horario.get("en_horario", True) if horario else True
     return f"""
-    <g transform="translate({x:g},{y:g})" pointer-events="none">
+    <g data-clave="clima" transform="translate({x:g},{y:g})" pointer-events="none">
       <rect x="0" y="0" width="{ANCHO_ZONA}" height="{ALTO_ZONA}" rx="16" fill="{'#e3f2fd' if dia else '#1a237e'}"
             opacity="{'.55' if dia else '.8'}" stroke="{'#90caf9' if dia else '#3949ab'}" stroke-width="2"/>
       <text x="{ANCHO_ZONA / 2}" y="100" font-size="56" text-anchor="middle">{'☀️' if dia else '🌙'}</text>
@@ -294,7 +345,7 @@ def svg_plano(zonas: list, posiciones: dict = None, horario: dict = None) -> str
     hueco = posicion_defecto(len(zonas))
     clima = _tarjeta_clima(*hueco, horario) if len(zonas) < 6 else ""
     noche = not (7 <= _ahora().hour < 19)
-    velo = (f'<rect x="6" y="6" width="{ANCHO_PLANO - 12}" height="{ALTO_PLANO - 12}" rx="18" '
+    velo = (f'<rect data-clave="velo" x="6" y="6" width="{ANCHO_PLANO - 12}" height="{ALTO_PLANO - 12}" rx="18" '
             'fill="#0d1b4a" opacity=".22" pointer-events="none"/>') if noche else ""
     return f"""
     <svg viewBox="0 0 {ANCHO_PLANO} {ALTO_PLANO}" xmlns="http://www.w3.org/2000/svg"
