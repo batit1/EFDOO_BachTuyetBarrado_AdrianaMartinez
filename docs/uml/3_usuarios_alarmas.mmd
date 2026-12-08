@@ -1,28 +1,22 @@
 classDiagram
 direction LR
 class Usuario {
-  <<abstract>>
   -nombre
-  -huerto
-  +ROL
-  +permisos()* frozenset
-  +puede(accion) bool
-  +exigir(accion)
+  +nombre str
+  +huerto str
 }
-class Administrador
-class Operario
-class Visitante
-Usuario <|-- Administrador
-Usuario <|-- Operario
-Usuario <|-- Visitante
-class crear_usuario {
-  <<Factory>>
-  crear_usuario(nombre, rol)
+note for Usuario "huerto = nombre; identidad única sin roles"
+class ServicioAuth {
+  +registrar(nombre, password) Usuario
+  +autenticar(nombre, password) Usuario
+  +obtener_usuario(nombre) Usuario
 }
-crear_usuario ..> Usuario : crea
+ServicioAuth ..> Usuario : crea
 
 class Alarma {
   -estado : EstadoAlarma
+  +severidad : AVISO/CRITICA
+  +tipo : UMBRAL/FALLO/PREDICTIVA
   +reconocer(usuario)
   +condicion_terminada()
 }
@@ -40,17 +34,18 @@ EstadoAlarma <|-- Resuelta
 Alarma o-- EstadoAlarma
 class GestorAlarmas {
   +evaluar(zona)
+  +sincronizar(zona, descripciones, tipo)
+  +escalar()
   +reconocer(id, usuario)
 }
 GestorAlarmas o-- "0..*" Alarma
-GestorAlarmas ..> Usuario : exige RECONOCER_ALARMA
+GestorAlarmas ..> Usuario : registra reconocimiento propio
 
 class InvernaderoError {
   <<exception>>
 }
 class LecturaInvalidaError
 class ActuadorAveriadoError
-class PermisoDenegadoError
 class CredencialesInvalidasError
 class BaseDatosError
 class TransicionAlarmaError
@@ -59,9 +54,10 @@ class RegistroInvalidoError
 class CultivoDesconocidoError
 class ZonaNoEncontradaError
 class HuertoError
+class ConfiguracionInvalidaError
+class ActuadorNoEncontradoError
 InvernaderoError <|-- LecturaInvalidaError
 InvernaderoError <|-- ActuadorAveriadoError
-InvernaderoError <|-- PermisoDenegadoError
 InvernaderoError <|-- CredencialesInvalidasError
 InvernaderoError <|-- BaseDatosError
 InvernaderoError <|-- TransicionAlarmaError
@@ -70,3 +66,5 @@ InvernaderoError <|-- RegistroInvalidoError
 InvernaderoError <|-- CultivoDesconocidoError
 InvernaderoError <|-- ZonaNoEncontradaError
 InvernaderoError <|-- HuertoError
+InvernaderoError <|-- ConfiguracionInvalidaError
+InvernaderoError <|-- ActuadorNoEncontradoError

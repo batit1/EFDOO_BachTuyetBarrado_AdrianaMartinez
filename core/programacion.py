@@ -1,13 +1,13 @@
 """Programa de riego: horas fijas del día a las que se riega unos segundos.
 
-Lo configura el administrador y se guarda en SQLite (tabla configuracion).
+Lo configura el propietario y se guarda en SQLite (tabla configuracion).
 Complementa al riego automático por sequedad: el riego programado se hace
 aunque la humedad esté bien (como un riego de mantenimiento).
 """
 import threading
 from datetime import datetime
 
-from auth.usuarios import CONFIGURAR, Usuario
+from auth.usuarios import Usuario
 from core.excepciones import HorarioInvalidoError
 from core.horario import leer_hora
 from db.repositorio import Repositorio
@@ -60,7 +60,6 @@ class ProgramaRiego:
             return True
 
     def establecer(self, usuario: Usuario, horas: str, duracion) -> None:
-        usuario.exigir(CONFIGURAR)
         nuevas = self._leer_horas(horas)  # valida antes de guardar nada
         try:
             segundos = int(duracion)

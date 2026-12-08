@@ -1,15 +1,14 @@
-"""Alarmas con patrón State.
+"""Alarmas State: la recuperación resuelve tanto Activa como Reconocida.
 
-Ciclo de vida:  Activa --(reconocer)--> Reconocida --(condición termina)--> Resuelta
-Si la condición termina antes de que alguien la reconozca, la alarma sigue
-Activa hasta que un usuario la reconoce (esperamos su feedback) y entonces
-pasa directamente a Resuelta.
+El reconocimiento es una auditoría independiente: resolver nunca lo inventa ni lo borra.
 """
 from abc import ABC, abstractmethod
 from threading import RLock
-from auth.usuarios import RECONOCER_ALARMA, Usuario
+from datetime import datetime
+import math
+from auth.usuarios import Usuario
 from core import eventos
-from core.excepciones import TransicionAlarmaError
+from core.excepciones import TransicionAlarmaError, ConfiguracionInvalidaError
 from db.repositorio import Repositorio
 
 
@@ -31,7 +30,7 @@ class Activa(EstadoAlarma):
         alarma._cambiar_estado(Reconocida() if alarma.vigente else Resuelta())
 
     def condicion_terminada(self, alarma):
-        pass  # espera el feedback del usuario
+        alarma._cambiar_estado(Resuelta())
 
 
 class Reconocida(EstadoAlarma):
@@ -55,7 +54,11 @@ class Resuelta(EstadoAlarma):
 
 
 class Alarma:
-    def __init__(self, id_alarma: int, zona_id: str, descripcion: str):
+    def __init__(self, id_alarma: int, zona_id: str, descripcion: str, *,
+                 creada=None, severidad="AVISO", tipo="UMBRAL"):
+        self.creada = creada or datetime.now()
+        self.severidad = severidad
+        self.tipo = tipo
         self._id = id_alarma
         self._zona_id = zona_id
         self._descripcion = descripcion
@@ -96,71 +99,94 @@ class Alarma:
 
 
 class GestorAlarmas:
-    """Crea, actualiza y persiste las alarmas; avisa por el bus de eventos."""
+    """Deduplica por zona, tipo y descripción; conserva abiertas al reiniciar."""
 
-    def __init__(self, bus: eventos.BusEventos):
-        self._bus = bus
+    def __init__(self, bus: eventos.BusEventos, reloj=datetime.now, escalado_minutos=10):
+        if not math.isfinite(escalado_minutos) or escalado_minutos <= 0:
+            raise ConfiguracionInvalidaError("El plazo de escalado debe ser positivo")
+        self._bus, self._reloj = bus, reloj
+        self._escalado_s = escalado_minutos * 60
         self._candado = RLock()
         self._repo = Repositorio.instancia()
-        self._abiertas = {}  # (zona_id, descripcion) -> Alarma
-        self._repo.cerrar_alarmas_abiertas()
+        self._abiertas = {}
+        for fila in self._repo.listar_alarmas(solo_abiertas=True, limite=-1):
+            alarma = Alarma(fila["id"], fila["zona_id"], fila["descripcion"],
+                            creada=datetime.fromisoformat(fila["ts"]),
+                            severidad=fila["severidad"], tipo=fila["tipo"])
+            if fila["estado"] == "Reconocida":
+                alarma._estado = Reconocida()
+            alarma._reconocida_por = fila["reconocida_por"]
+            self._abiertas[(alarma.zona_id, alarma.tipo, alarma.descripcion)] = alarma
 
     @property
-    def abiertas(self) -> list:
-        return [a for a in self._abiertas.values() if a.abierta]
-
-
-    def evaluar(self, zona) -> None:
-        """Compara las incidencias de la zona con las alarmas abiertas."""
+    def abiertas(self):
         with self._candado:
-            self._evaluar_zona(zona)
+            return list(self._abiertas.values())
 
-    def _evaluar_zona(self, zona) -> None:
-        actuales = set(zona.incidencias)
-        for descripcion in actuales:
-            clave = (zona.id, descripcion)
-            if clave not in self._abiertas:
-                id_ = self._repo.crear_alarma(zona.id, descripcion, "Activa")
-                alarma = Alarma(id_, zona.id, descripcion)
-                self._abiertas[clave] = alarma
-                self._bus.publicar(eventos.ALARMA_NUEVA, alarma=alarma)
-        for clave, alarma in list(self._abiertas.items()):
-            if clave[0] == zona.id and clave[1] not in actuales and alarma.vigente:
-                antes = alarma.estado
-                alarma.condicion_terminada()
-                self._persistir_cambio(clave, alarma, antes)
-
-    def olvidar_zona(self, zona_id: str) -> None:
-        """Descarta las alarmas abiertas de una zona que se ha eliminado."""
+    def evaluar(self, zona):
         with self._candado:
-            for clave in [c for c in self._abiertas if c[0] == zona_id]:
-                del self._abiertas[clave]
+            actuales = set(zona.incidencias)
+            # Una lectura ausente no demuestra recuperación de un umbral.
+            for alarma in self._abiertas.values():
+                if alarma.zona_id == zona.id and alarma.tipo == "UMBRAL":
+                    variable = alarma.descripcion.split()[0].lower()
+                    if zona.lectura(variable) is None:
+                        actuales.add(alarma.descripcion)
+            self.sincronizar(zona.id, actuales, "UMBRAL")
 
-    def reconocer(self, id_alarma: int, usuario: Usuario, zonas_permitidas=None) -> None:
-        """'zonas_permitidas' limita el reconocimiento a las zonas del huerto del usuario."""
-        usuario.exigir(RECONOCER_ALARMA)
+    def sincronizar(self, zona_id, descripciones, tipo, severidad="AVISO"):
         with self._candado:
-            self._reconocer(id_alarma, usuario, zonas_permitidas)
+            actuales = set(descripciones)
+            ahora = self._reloj()
+            for descripcion in sorted(actuales):
+                clave = (zona_id, tipo, descripcion)
+                if clave not in self._abiertas:
+                    id_ = self._repo.crear_alarma(zona_id, descripcion, "Activa", severidad, tipo,
+                                                ts=ahora.isoformat())
+                    alarma = Alarma(id_, zona_id, descripcion, creada=ahora, severidad=severidad, tipo=tipo)
+                    self._abiertas[clave] = alarma
+                    self._bus.publicar(eventos.ALARMA_NUEVA, alarma=alarma)
+            for clave, alarma in list(self._abiertas.items()):
+                if clave[:2] == (zona_id, tipo) and alarma.descripcion not in actuales:
+                    antes = alarma.estado
+                    alarma.condicion_terminada()
+                    self._persistir_cambio(clave, alarma, antes)
 
-    def _reconocer(self, id_alarma: int, usuario: Usuario, zonas_permitidas=None) -> None:
-        for clave, alarma in self._abiertas.items():
-            if zonas_permitidas is not None and alarma.zona_id not in zonas_permitidas:
-                continue
-            if alarma.id == id_alarma:
-                antes = alarma.estado
-                alarma.reconocer(usuario.nombre)
-                self._repo.registrar_evento(
-                    usuario.nombre, "Reconocer alarma",
-                    f"#{alarma.id} {alarma.descripcion} ({alarma.zona_id})",
-                )
-                self._persistir_cambio(clave, alarma, antes)
-                return
-        raise TransicionAlarmaError(f"No hay ninguna alarma abierta con id {id_alarma}")
+    def escalar(self):
+        with self._candado:
+            ahora = self._reloj()
+            for alarma in self._abiertas.values():
+                if (alarma.estado == "Activa" and alarma.severidad == "AVISO"
+                        and (ahora - alarma.creada).total_seconds() >= self._escalado_s):
+                    self._repo.escalar_alarma(alarma.id)
+                    alarma.severidad = "CRITICA"
+                    self._bus.publicar(eventos.ALARMA_CAMBIO, alarma=alarma)
 
-    def _persistir_cambio(self, clave, alarma, antes) -> None:
+    def olvidar_zona(self, zona_id):
+        with self._candado:
+            for clave in list(self._abiertas):
+                if clave[0] == zona_id:
+                    del self._abiertas[clave]
+
+    def reconocer(self, id_alarma, usuario: Usuario, zonas_permitidas=None):
+        with self._candado:
+            for clave, alarma in list(self._abiertas.items()):
+                if zonas_permitidas is not None and alarma.zona_id not in zonas_permitidas:
+                    continue
+                if alarma.id == id_alarma:
+                    antes = alarma.estado
+                    alarma.reconocer(usuario.nombre)
+                    self._persistir_cambio(clave, alarma, antes)
+                    self._repo.registrar_evento(usuario.nombre, "Reconocer alarma",
+                        f"#{alarma.id} {alarma.descripcion} ({alarma.zona_id})", ts=self._reloj().isoformat())
+                    return
+            raise TransicionAlarmaError(f"No hay ninguna alarma abierta con id {id_alarma}")
+
+    def _persistir_cambio(self, clave, alarma, antes):
         if alarma.estado == antes:
             return
-        self._repo.actualizar_alarma(alarma.id, alarma.estado, alarma.reconocida_por)
+        self._repo.actualizar_alarma(alarma.id, alarma.estado, alarma.reconocida_por,
+                                    ts=self._reloj().isoformat())
         if not alarma.abierta:
             del self._abiertas[clave]
         self._bus.publicar(eventos.ALARMA_CAMBIO, alarma=alarma)

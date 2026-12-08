@@ -7,18 +7,21 @@ subgraph NAV[Navegador]
   P0[Login y registro]
 end
 subgraph UI[Capa de presentación - ui/ NiceGUI]
-  PAG[paginas: login, panel, historial, alarmas, iluminacion]
+  PAG[paginas: login, panel, historial, alarmas, programacion]
   PL[plano.py: SVG, zoom y arrastre]
-  SES[sesion.py: usuario en app.storage.user]
+  SES[sesion.py: identidad en app.storage.user]
 end
 subgraph NEG[Capa de negocio - core/ y auth/]
   FAC[Invernadero - Facade]
-  SIM[Simulador]
+  SIM[Simulador - ciclo y vigilante]
+  CLI[ClimaExterior - día y noche, eventos]
+  FAL[PlanificadorFallos]
+  PRE[PredictorLineal]
   ZON[Zonas, sensores y actuadores]
   ALA[GestorAlarmas - State]
   HOR[GestorHorario]
   BUS[BusEventos - Observer]
-  AUT[Usuarios y roles]
+  AUT[Identidad y autenticación]
 end
 subgraph DAT[Capa de datos - db/]
   REP[Repositorio - Singleton]
@@ -26,7 +29,9 @@ subgraph DAT[Capa de datos - db/]
 end
 NAV --> UI --> FAC
 FAC --> SIM & ALA & HOR & AUT
+FAC --> CLI
 SIM --> ZON
+SIM --> CLI & FAL & PRE
 SIM --> BUS
 ALA --> BUS
 SIM & ALA & HOR & AUT --> REP --> SQL

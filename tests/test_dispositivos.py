@@ -80,6 +80,7 @@ class TestActuadores(unittest.TestCase):
         r.forzar(5)
         self.assertTrue(r.activo and r.manual)
         self.assertEqual(r.origen, "manual")
+        r.cambiar_modo("AUTO")
         r.forzar(5, "programado")
         self.assertEqual(r.origen, "programado")
 

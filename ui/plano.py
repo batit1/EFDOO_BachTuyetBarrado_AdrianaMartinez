@@ -231,14 +231,33 @@ def _dispositivo(cx: int, icono: str, nombre: str, estado: str, encendido: bool,
       <text x="{cx}" y="257" font-size="10.5" text-anchor="middle" fill="{color}">{escape(estado)}</text>"""
 
 
+def _texto_cabecera(color: str) -> str:
+    try:
+        canales = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        lineales = [v / 12.92 if v <= .04045 else ((v + .055) / 1.055) ** 2.4 for v in canales]
+        luminancia = sum(a * b for a, b in zip(lineales, (.2126, .7152, .0722)))
+    except (ValueError, IndexError):
+        return "#ffffff"
+    return "#ffffff" if (1.05 / (luminancia + .05)) >= 4.5 else "#000000"
+
+
 def _zona_svg(zona: dict, x: float, y: float) -> str:
     normal = zona["estado"] == "Normal"
     clase = "zona-ok" if normal else "zona-alerta"
     color_estado = "#2e7d32" if normal else "#c62828"
     color = escape(zona.get("color", "#43a047"), quote=True)
+    tinta = _texto_cabecera(color)
     emoji = escape(zona.get("emoji", "🌱"))
     nombre = escape(zona["nombre"])
-    nombre_corto = escape(zona["nombre"][:17] + "…" if len(zona["nombre"]) > 18 else zona["nombre"])
+    if len(zona["nombre"]) > 18:
+        primera = escape(zona["nombre"][:16])
+        segunda = escape(zona["nombre"][16:])
+        titulo_svg = (f'<text x="16" y="18" font-size="14" font-weight="bold" fill="{tinta}">'
+                      f'{emoji} {primera}</text><text x="16" y="35" font-size="14" '
+                      f'font-weight="bold" fill="{tinta}">{segunda}</text>')
+    else:
+        titulo_svg = (f'<text x="16" y="31" font-size="19" font-weight="bold" fill="{tinta}">'
+                      f'{emoji} {nombre}</text>')
     en_horario = zona.get("en_horario", True)
 
     lecturas, rangos = zona["lecturas"], zona["rangos"]
@@ -304,7 +323,7 @@ def _zona_svg(zona: dict, x: float, y: float) -> str:
       <rect data-clave="base" class="base" x="0" y="0" width="{ANCHO_ZONA}" height="{ALTO_ZONA}" rx="16"/>
       <path d="M1.5 16 A14.5 14.5 0 0 1 16 1.5 H{ANCHO_ZONA - 16} A14.5 14.5 0 0 1 {ANCHO_ZONA - 1.5} 16 V44 H1.5 Z"
             fill="{color}"/>
-      <text x="16" y="31" font-size="21" font-weight="bold" fill="#ffffff">{emoji} {nombre_corto}</text>
+      {titulo_svg}
       {aviso}
       <text x="16" y="62" font-size="13" font-weight="bold" fill="{color_estado}">● {escape(zona['estado'])}</text>
       <rect x="10" y="70" width="{ANCHO_ZONA - 20}" height="56" rx="10" fill="url(#tierra)"/>
@@ -336,7 +355,7 @@ def _tarjeta_clima(x: float, y: float, horario: dict) -> str:
 
 
 def svg_plano(zonas: list, posiciones: dict = None, horario: dict = None) -> str:
-    """Dibuja el invernadero. 'posiciones' = {id_zona: (x, y)} guardadas por el administrador."""
+    """Dibuja el invernadero. 'posiciones' = {id_zona: (x, y)} guardadas por el propietario."""
     posiciones = posiciones or {}
     zonas_svg = "".join(
         _zona_svg(zona, *_limitar(*posiciones.get(zona["id"], posicion_defecto(i))))

@@ -1,13 +1,13 @@
 """Horario de iluminación: cuándo pueden estar encendidas las lámparas.
 
-Lo elige el administrador y se guarda en SQLite (tabla configuracion), así
+Lo elige el propietario y se guarda en SQLite (tabla configuracion), así
 que se conserva al reiniciar. Admite horarios que cruzan la medianoche.
 """
 import threading
 from dataclasses import dataclass
 from datetime import datetime, time
 
-from auth.usuarios import CONFIGURAR, Usuario
+from auth.usuarios import Usuario
 from core.excepciones import HorarioInvalidoError
 from db.repositorio import Repositorio
 
@@ -67,7 +67,6 @@ class GestorHorario:
         return self.horario.incluye(self._reloj().time())
 
     def establecer(self, usuario: Usuario, inicio: str, fin: str) -> Horario:
-        usuario.exigir(CONFIGURAR)
         nuevo = Horario(leer_hora(inicio), leer_hora(fin))  # valida antes de guardar
         self._repo.guardar_config(self._clave("luz_inicio"), f"{nuevo.inicio:%H:%M}")
         self._repo.guardar_config(self._clave("luz_fin"), f"{nuevo.fin:%H:%M}")

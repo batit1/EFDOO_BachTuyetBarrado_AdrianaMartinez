@@ -1,36 +1,30 @@
-"""Sesión del usuario (se guarda en el navegador con app.storage.user)."""
+"""Sesión guardada en el servidor por NiceGUI; identidad resuelta por la fachada."""
 from nicegui import app, ui
 
-from auth.usuarios import Usuario, crear_usuario
+from ui.contexto import invernadero
 
 
-def iniciar_sesion(usuario: Usuario) -> None:
-    # Solo se guardan datos simples; el objeto Usuario se recrea al necesitarlo
-    app.storage.user["nombre"] = usuario.nombre
-    app.storage.user["rol"] = usuario.rol
-    app.storage.user["huerto"] = usuario.huerto
+CLAVE_SESION = "usuario_v2"
+
+
+def iniciar_sesion(usuario) -> None:
+    for clave in ("nombre", "rol", "huerto"):
+        app.storage.user.pop(clave, None)
+    app.storage.user[CLAVE_SESION] = usuario.nombre
 
 
 def usuario_actual():
-    nombre = app.storage.user.get("nombre")
-    rol = app.storage.user.get("rol")
-    if not nombre or not rol:
-        return None
-    try:
-        return crear_usuario(nombre, rol, app.storage.user.get("huerto"))
-    except ValueError:
-        return None
+    nombre = app.storage.user.get(CLAVE_SESION)
+    return invernadero.recuperar_usuario(nombre) if nombre else None
 
 
 def cerrar_sesion() -> None:
-    app.storage.user.pop("nombre", None)
-    app.storage.user.pop("rol", None)
-    app.storage.user.pop("huerto", None)
+    for clave in (CLAVE_SESION, "nombre", "rol", "huerto"):
+        app.storage.user.pop(clave, None)
     ui.navigate.to("/login")
 
 
 def exigir_sesion():
-    """Devuelve el usuario o redirige al login (y devuelve None)."""
     usuario = usuario_actual()
     if usuario is None:
         ui.navigate.to("/login")

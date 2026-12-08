@@ -1,201 +1,240 @@
-"""Motor de la simulación (concurrencia).
+"""Motor ambiental con un ciclo serializado y vigilante independiente de las lecturas.
 
-Esquema productor-consumidor:
-  - Un hilo por sensor (productores): genera lecturas y las deja en una cola.
-  - Un único hilo consumidor: guarda en la base de datos, aplica los
-    automatismos de la zona, evalúa alarmas y avisa por el bus de eventos.
-Así solo un hilo escribe en SQLite y el estado de las zonas lo modifica un
-único hilo, lo que evita condiciones de carrera.
+El mismo paso se ejecuta en el hilo de trabajo o directamente en tests con reloj
+inyectado. Un RLock protege el ciclo, la instantánea, las altas/bajas y las órdenes.
 """
-import queue
+import math
+import logging
 import threading
+from datetime import datetime
 
-from auth.usuarios import FORZAR_RIEGO, SIMULAR, Usuario
+from auth.usuarios import Usuario
 from core import eventos
-from core.alarma import GestorAlarmas
-from core.excepciones import ActuadorAveriadoError, ZonaNoEncontradaError
+from core.actuadores import EstadoActuador
+from core.excepciones import (ActuadorNoEncontradoError, ConfiguracionInvalidaError,
+                              InvernaderoError, ZonaNoEncontradaError)
+from core.fallos import PlanificadorFallos
+from core.prediccion import PredictorLineal
 from db.repositorio import Repositorio
 
 
 class Simulador:
-    def __init__(self, zonas: list, bus: eventos.BusEventos,
-                 gestor: GestorAlarmas, intervalo: float = 1.0):
-        self._zonas = {z.id: z for z in zonas}
-        self._paradas = {z.id: threading.Event() for z in zonas}  # para detener una sola zona
-        self._candado = threading.RLock()  # protege el alta y baja de zonas
-        self._bus = bus
-        self._gestor = gestor
-        self._intervalo = intervalo
+    def __init__(self, zonas, bus, gestor, intervalo=1.0, *, reloj=datetime.now,
+                 semilla=None, clima=None, sin_datos_s=60, fallos=None):
+        if not math.isfinite(intervalo) or intervalo <= 0 or sin_datos_s <= 0:
+            raise ConfiguracionInvalidaError("Los intervalos deben ser positivos")
+        self._zonas = {}
+        self._candado = threading.RLock()
+        self._bus, self._gestor = bus, gestor
+        self._intervalo, self._reloj, self._clima = intervalo, reloj, clima
+        self._sin_datos_s = sin_datos_s
         self._repo = Repositorio.instancia()
-        self._cola = queue.Queue()
         self._parar = threading.Event()
-        self._hilos = []
-        self._con_error = set()  # sensores cuyo último error ya se registró
-        self._averias = set()  # actuadores cuya avería ya se registró
+        self._hilo = None
+        self._ultimo_paso = None
+        self._ultimos_datos = {}
+        self._con_error = set()
+        self._fallos_aplicados = set()
+        self._fallos = fallos or PlanificadorFallos(semilla)
+        self._predictor = PredictorLineal()
+        for zona in zonas:
+            self.anadir_zona(zona)
 
     @property
-    def zonas(self) -> list:
+    def zonas(self):
         with self._candado:
             return list(self._zonas.values())
 
-    def zona(self, zona_id: str, huerto: str = None):
-        """Busca una zona; si se indica un huerto, solo si pertenece a él."""
+    def zona(self, zona_id, huerto=None):
         with self._candado:
             zona = self._zonas.get(zona_id)
-        if zona is None or (huerto is not None and zona.huerto != huerto):
-            raise ZonaNoEncontradaError(f"No existe la zona '{zona_id}' en tu huerto")
-        return zona
+            if zona is None or (huerto is not None and zona.huerto != huerto):
+                raise ZonaNoEncontradaError(f"No existe la zona '{zona_id}' en tu huerto")
+            return zona
 
     @property
-    def en_marcha(self) -> bool:
-        return any(h.is_alive() for h in self._hilos)
+    def en_marcha(self):
+        return self._hilo is not None and self._hilo.is_alive()
 
-    # --- Ciclo de vida ---
-    def iniciar(self) -> None:
-        if self.en_marcha:
-            return
-        self._parar.clear()
-        self._hilos = [threading.Thread(target=self._bucle_consumidor,
-                                        name="consumidor", daemon=True)]
-        for zona in self._zonas.values():
-            self._hilos += self._crear_hilos_sensores(zona)
-        for hilo in self._hilos:
-            hilo.start()
-
-    def _crear_hilos_sensores(self, zona) -> list:
-        return [threading.Thread(target=self._bucle_sensor, args=(zona, sensor),
-                                 name=f"sensor-{sensor.id}", daemon=True)
-                for sensor in zona.sensores]
-
-    def detener(self) -> None:
-        self._parar.set()
-        for parada in self._paradas.values():
-            parada.set()
-        for hilo in self._hilos:
-            hilo.join(timeout=2)
-        self._hilos = []
-
-    # --- Altas y bajas de zonas con la simulación en marcha ---
-    def anadir_zona(self, zona) -> None:
+    def iniciar(self):
         with self._candado:
-            self._zonas[zona.id] = zona
-            self._paradas[zona.id] = threading.Event()
             if self.en_marcha:
-                nuevos = self._crear_hilos_sensores(zona)
-                self._hilos += nuevos
-                for hilo in nuevos:
-                    hilo.start()
+                return
+            self._parar.clear()
+            self._hilo = threading.Thread(target=self._bucle, name="invernadero-vigilante", daemon=True)
+            self._hilo.start()
 
-    def quitar_zona(self, zona_id: str) -> None:
-        """Detiene los sensores de la zona y la olvida (sin dejar lecturas huérfanas)."""
+    def detener(self):
+        self._parar.set()
+        hilo = self._hilo
+        if hilo is not None and hilo is not threading.current_thread():
+            hilo.join()  # no cerrar SQLite mientras el ciclo sigue escribiendo
+
+    def _bucle(self):
+        while not self._parar.is_set():
+            try:
+                self.paso()
+            except Exception:
+                # Un ciclo fallido no deja sin vigilancia al resto de la ejecución.
+                logging.getLogger(__name__).exception("Error de ciclo del simulador")
+            self._parar.wait(self._intervalo)
+
+    def anadir_zona(self, zona):
         with self._candado:
-            self._zonas.pop(zona_id, None)
-            parada = self._paradas.pop(zona_id, None)
-        if parada is not None:
-            parada.set()
+            ahora = self._reloj()
+            self._zonas[zona.id] = zona
+            for sensor in zona.sensores:
+                self._ultimos_datos[sensor.id] = ahora
+                self._fallos.averiado(sensor.id, "sensor", ahora)
+            for actuador in zona.actuadores:
+                self._fallos.averiado(actuador.id, "actuador", ahora)
+            for fila in self._repo.modos_actuadores(zona.id):
+                actuador = next((a for a in zona.actuadores if a.id == fila["actuador_id"]), None)
+                if actuador is None or fila["modo"] != "MANUAL":
+                    continue
+                caduca = datetime.fromisoformat(fila["caduca"])
+                segundos = (caduca - ahora).total_seconds()
+                if segundos >= 1:
+                    actuador.cambiar_modo("MANUAL", bool(fila["encendido"]), segundos)
+                else:
+                    self._repo.guardar_modo(actuador.id, zona.id, "AUTO", False, None,
+                                           "Sistema", ts=ahora.isoformat())
 
-    # --- Productores: un hilo por sensor ---
-    def _bucle_sensor(self, zona, sensor) -> None:
-        parada = self._paradas[zona.id]
-        while not (self._parar.is_set() or parada.is_set()):
-            try:
-                propios = [a for a in zona.actuadores if a.VARIABLE == sensor.VARIABLE]
-                # El efecto se disipa despacio con el actuador en marcha y rápido sin él
-                sensor.relajar(0.9 if any(a.activo for a in propios) else 0.5)
-                for actuador in propios:
-                    sensor.aplicar_efecto(actuador.efecto())
-                self._cola.put(("lectura", zona, sensor, sensor.leer()))
-            except Exception as error:  # LecturaInvalidaError u otro fallo
-                self._cola.put(("error", zona, sensor, error))
-            parada.wait(self._intervalo)
-
-    # --- Consumidor: único hilo que escribe en BD y cambia el estado ---
-    def _bucle_consumidor(self) -> None:
-        while not (self._parar.is_set() and self._cola.empty()):
-            try:
-                item = self._cola.get(timeout=0.2)
-            except queue.Empty:
-                continue
-            try:
-                self._procesar(*item)
-            except Exception as e:
-                print(f"[Simulador] Error procesando {item[0]}: {e}")
-
-    def _procesar(self, tipo, zona, sensor, dato) -> None:
+    def quitar_zona(self, zona_id):
         with self._candado:
-            if self._zonas.get(zona.id) is not zona:
-                return  # la zona se eliminó mientras la lectura esperaba en la cola
-            self._procesar_zona(tipo, zona, sensor, dato)
+            zona = self._zonas.pop(zona_id, None)
+            if zona:
+                for dispositivo in zona.sensores + zona.actuadores:
+                    self._ultimos_datos.pop(dispositivo.id, None)
+                    self._fallos_aplicados.discard(dispositivo.id)
+                    self._con_error.discard(dispositivo.id)
+                    self._fallos.olvidar(dispositivo.id)
+            self._predictor.olvidar_zona(zona_id)
 
-    def _procesar_zona(self, tipo, zona, sensor, dato) -> None:
-        if tipo == "error":
-            if sensor.id not in self._con_error:  # evita saturar el registro
-                self._con_error.add(sensor.id)
-                self._repo.registrar_evento("Sistema", "Lectura inválida", str(dato))
-                self._bus.publicar(eventos.ERROR_LECTURA, zona=zona, sensor=sensor, error=dato)
-            return
-        self._con_error.discard(sensor.id)
-        self._repo.guardar_lectura(zona.id, sensor.VARIABLE, dato)
+    def _actualizar_fallos(self, zona, ahora):
+        for dispositivo in zona.sensores + zona.actuadores:
+            sensor = dispositivo in zona.sensores
+            fallo = self._fallos.averiado(dispositivo.id, "sensor" if sensor else "actuador", ahora)
+            if fallo and dispositivo.id not in self._fallos_aplicados:
+                dispositivo.desconectar() if sensor else dispositivo.averiar()
+                self._fallos_aplicados.add(dispositivo.id)
+            elif not fallo and dispositivo.id in self._fallos_aplicados:
+                dispositivo.reconectar() if sensor else dispositivo.reparar()
+                self._fallos_aplicados.remove(dispositivo.id)
 
-        antes = {a.id: a.estado for a in zona.actuadores}
-        try:
-            zona.aplicar_automatismos()
-        except ActuadorAveriadoError as e:
-            if str(e) not in self._averias:
-                self._averias.add(str(e))
-                self._repo.registrar_evento("Sistema", "Fallo de actuador", str(e))
-        for actuador in zona.actuadores:
-            if actuador.estado != antes[actuador.id]:
-                self._repo.registrar_evento(
-                    "Sistema", f"{actuador.NOMBRE} {actuador.estado.value.lower()}",
-                    f"{zona.nombre} ({actuador.origen})" if actuador.activo else zona.nombre)
-                self._bus.publicar(eventos.ACTUADOR_CAMBIO, zona=zona, actuador=actuador)
+    def paso(self):
+        """Una muestra por sensor y vigilancia, sin sleeps; idempotente en el mismo instante."""
+        with self._candado:
+            ahora = self._reloj()
+            if self._ultimo_paso is not None and ahora <= self._ultimo_paso:
+                return
+            dt = (ahora - self._ultimo_paso).total_seconds() if self._ultimo_paso else 1
+            self._ultimo_paso = ahora
+            if self._clima:
+                self._clima.estado(ahora)
+            for zona in list(self._zonas.values()):
+                self._actualizar_fallos(zona, ahora)
+                for actuador in zona.actuadores:
+                    if actuador.caducar_manual():
+                        self._repo.guardar_modo(actuador.id, zona.id, "AUTO", False, None,
+                                               "Sistema", ts=ahora.isoformat())
+                        self._bus.publicar(eventos.ACTUADOR_CAMBIO, zona=zona, actuador=actuador)
+                for sensor in zona.sensores:
+                    try:
+                        propios = [a for a in zona.actuadores if a.VARIABLE == sensor.VARIABLE]
+                        tau = 120 if any(a.activo for a in propios) else 60
+                        factor = math.exp(-dt / tau)
+                        sensor.relajar(factor)
+                        for actuador in propios:
+                            efecto = actuador.efecto()
+                            # Luz instantánea; temperatura/humedad se integran en tiempo, no por llamada.
+                            if sensor.VARIABLE != "luz":
+                                efecto *= tau * (1 - factor) / 5
+                            sensor.aplicar_efecto(efecto)
+                        valor = sensor.leer()
+                        self._ultimos_datos[sensor.id] = ahora
+                        self._con_error.discard(sensor.id)
+                        self._repo.guardar_lectura(zona.id, sensor.VARIABLE, valor, ts=ahora.isoformat())
+                        self._predictor.registrar(zona.id, sensor.VARIABLE, ahora, valor)
+                        self._bus.publicar(eventos.LECTURA, zona=zona, sensor=sensor, valor=valor)
+                    except Exception as error:
+                        if sensor.id not in self._con_error:
+                            self._con_error.add(sensor.id)
+                            self._repo.registrar_evento("Sistema", "Error de sensor", str(error), ts=ahora.isoformat())
+                            self._bus.publicar(eventos.ERROR_LECTURA, zona=zona, sensor=sensor, error=error)
+                # Se ejecuta incluso si TODOS los sensores fallan.
+                self._vigilar_zona(zona, ahora)
+                antes = {a.id: a.estado for a in zona.actuadores}
+                zona.aplicar_automatismos()
+                for actuador in zona.actuadores:
+                    if actuador.estado != antes[actuador.id]:
+                        self._repo.registrar_evento("Sistema", f"{actuador.NOMBRE} {actuador.estado.value}",
+                                                   zona.nombre, ts=ahora.isoformat())
+                        self._bus.publicar(eventos.ACTUADOR_CAMBIO, zona=zona, actuador=actuador)
+                self._gestor.evaluar(zona)
+                self._predecir(zona, ahora)
+            self._gestor.escalar()
 
-        self._gestor.evaluar(zona)
-        self._bus.publicar(eventos.LECTURA, zona=zona, sensor=sensor, valor=dato)
-
-    # --- Operaciones para la interfaz ---
-    def simular(
-        self, usuario: Usuario, zona_id: str, variable: str, delta: float,
-        *, gradual: bool = False,
-    ) -> None:
-        """Botón de simulación (solo administrador): empuja una variable."""
-        usuario.exigir(SIMULAR)
-        zona = self.zona(zona_id, usuario.huerto)
+    def _vigilar_zona(self, zona, ahora):
+        fallos = []
         for sensor in zona.sensores:
-            if sensor.VARIABLE == variable:
-                sensor.forzar(delta, gradual=gradual)
-                self._repo.registrar_evento(
-                    usuario.nombre, "Simulación", f"{zona.nombre}: {variable} {delta:+g}")
-                return
-        raise ValueError(f"La zona {zona_id} no tiene sensor de {variable}")
+            if (ahora - self._ultimos_datos[sensor.id]).total_seconds() >= self._sin_datos_s:
+                sensor.marcar_obsoleto()
+                fallos.append(f"Sensor {sensor.id} sin datos")
+        fallos.extend(f"Actuador {a.id} averiado" for a in zona.actuadores if a.estado is EstadoActuador.AVERIADO)
+        self._gestor.sincronizar(zona.id, fallos, "FALLO")
 
-    def forzar_riego(self, usuario: Usuario, zona_id: str, segundos: float = 5) -> None:
-        """Riego manual (administrador u operario) durante unos segundos."""
-        usuario.exigir(FORZAR_RIEGO)
-        zona = self.zona(zona_id, usuario.huerto)
-        for actuador in zona.actuadores:
-            if actuador.VARIABLE == "humedad":
-                actuador.forzar(segundos)
-                self._repo.registrar_evento(
-                    usuario.nombre, "Forzar riego", f"{zona.nombre}: {segundos:g} s")
-                self._bus.publicar(eventos.ACTUADOR_CAMBIO, zona=zona, actuador=actuador)
-                return
-        raise ValueError(f"La zona {zona_id} no tiene riego")
+    def vigilar(self):
+        """Vigilante invocable sin adquisición, también para sensores que dejan de emitir."""
+        with self._candado:
+            ahora = self._reloj()
+            for zona in self._zonas.values():
+                self._vigilar_zona(zona, ahora)
+            self._gestor.escalar()
 
-    def instantanea(self, huerto: str = None) -> list:
-        """Foto del estado actual (de un huerto, o de todos), lista para pintar en la interfaz."""
-        return [{
-            "id": z.id,
-            "nombre": z.nombre,
-            "cultivo": z.perfil.nombre,
-            "emoji": z.perfil.emoji,
-            "color": z.perfil.color,
-            "estado": z.estado,
-            "en_horario": z.en_horario(),
-            "lecturas": {s.VARIABLE: (s.valor, s.unidad) for s in z.sensores},
-            "rangos": {s.VARIABLE: z.perfil.rango(s.VARIABLE) for s in z.sensores},
-            "actuadores": [{"nombre": a.NOMBRE, "estado": a.estado.value, "manual": a.manual,
-                           "origen": a.origen}
-                           for a in z.actuadores],
-        } for z in self.zonas if huerto is None or z.huerto == huerto]
+    def _predecir(self, zona, ahora):
+        avisos = []
+        for sensor in zona.sensores:
+            variable = sensor.VARIABLE
+            if sensor.valor is None or (variable == "luz" and not zona.en_horario()):
+                continue
+            if variable == "humedad" and zona._regando_o_recien_regado():
+                continue
+            resultado = self._predictor.prever(zona.id, variable, zona.perfil.rango(variable), ahora)
+            if resultado:
+                avisos.append(f"Previsión: {variable} {resultado['direccion']} en menos de 15 min")
+        self._gestor.sincronizar(zona.id, avisos, "PREDICTIVA")
+
+    def configurar_actuador(self, usuario: Usuario, zona_id, actuador_id, modo, encendido=False, segundos=300):
+        with self._candado:
+            zona = self.zona(zona_id, usuario.huerto)
+            actuador = next((a for a in zona.actuadores if a.id == actuador_id), None)
+            if actuador is None:
+                raise ActuadorNoEncontradoError("Ese actuador no pertenece a la zona")
+            actuador.cambiar_modo(modo, encendido, segundos)
+            caduca = actuador.caduca
+            self._repo.guardar_modo(actuador.id, zona.id, modo, encendido,
+                caduca.isoformat() if caduca else None, usuario.nombre, ts=self._reloj().isoformat())
+            zona.aplicar_automatismos()
+            self._bus.publicar(eventos.ACTUADOR_CAMBIO, zona=zona, actuador=actuador)
+
+    def forzar_riego(self, usuario: Usuario, zona_id, segundos=5):
+        with self._candado:
+            zona = self.zona(zona_id, usuario.huerto)
+            riego = next((a for a in zona.actuadores if a.VARIABLE == "humedad"), None)
+            if riego is None:
+                raise ActuadorNoEncontradoError("La zona no tiene riego")
+            self.configurar_actuador(usuario, zona_id, riego.id, "MANUAL", True, segundos)
+
+    def instantanea(self, huerto=None):
+        with self._candado:
+            return [{
+                "id": z.id, "nombre": z.nombre, "cultivo": z.perfil.nombre,
+                "emoji": z.perfil.emoji, "color": z.perfil.color,
+                "estado": z.estado, "en_horario": z.en_horario(),
+                "lecturas": {s.VARIABLE: (s.valor, s.unidad) for s in z.sensores},
+                "rangos": {s.VARIABLE: z.perfil.rango(s.VARIABLE) for s in z.sensores},
+                "actuadores": [{"id": a.id, "nombre": a.NOMBRE, "estado": a.estado.value,
+                    "manual": a.manual, "origen": a.origen, "modo": a.modo,
+                    "caduca": a.caduca.isoformat() if a.caduca else None} for a in z.actuadores],
+            } for z in self._zonas.values() if huerto is None or z.huerto == huerto]

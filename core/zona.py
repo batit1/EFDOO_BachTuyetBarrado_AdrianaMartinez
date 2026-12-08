@@ -96,6 +96,8 @@ class Zona:
         lampara = self._actuadores.get("luz")
         if lampara is None or lampara.estado is EstadoActuador.AVERIADO:
             return True
+        if lampara.manual and not lampara.activo:
+            return True
         return lampara.activo and lampara.segundos_activo >= GRACIA_LUZ_S
 
     @property
@@ -106,6 +108,11 @@ class Zona:
     def aplicar_automatismos(self) -> None:
         """Enciende o apaga cada actuador según la última lectura (con histéresis)."""
         for variable, actuador in self._actuadores.items():
+            if actuador.estado is EstadoActuador.AVERIADO:
+                continue  # una avería no impide controlar los otros dispositivos
+            if actuador.manual:
+                actuador.aplicar_orden_manual()
+                continue
             if actuador.REQUIERE_HORARIO and not self.en_horario():
                 actuador.apagar()  # fuera del horario configurado no se enciende
                 continue
@@ -113,8 +120,8 @@ class Zona:
                     and self._programa_riego.toca(self._id)):
                 actuador.forzar(self._programa_riego.duracion_s, "programado")
                 continue
-            if actuador.manual:
-                continue  # manda el usuario (o el programa) mientras dure
+            if actuador.programado:
+                continue
             valor = self.lectura(variable)
             if valor is None:
                 continue

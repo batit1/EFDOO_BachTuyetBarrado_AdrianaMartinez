@@ -1,0 +1,42 @@
+sequenceDiagram
+autonumber
+participant U as Persona
+participant UI as UI NiceGUI
+participant F as Invernadero (Facade)
+participant A as ServicioAuth
+participant DB as SQLite
+participant B as ConstructorZona
+participant S as Simulador
+participant C as ClimaExterior
+participant G as GestorAlarmas
+U->>UI: Crear cuenta y enviar con Enter
+UI->>F: registrar(nombre, password)
+F->>A: registrar(nombre, password)
+A->>DB: crear_usuario(nombre, hash)
+A-->>F: Usuario(nombre)
+F-->>UI: Usuario con huerto propio
+UI->>UI: iniciar_sesion(usuario)
+UI->>F: instantanea(usuario)
+F-->>UI: lista vacía
+UI-->>U: Añade tu primera zona
+U->>UI: Elegir cultivo y nombre
+UI->>F: anadir_zona(usuario, nombre, cultivo)
+F->>DB: crear_zona(id, usuario.huerto, nombre, cultivo)
+F->>B: construir zona equipada
+B-->>F: Zona
+F->>S: anadir_zona(zona)
+loop Cada ciclo del hilo ambiental
+  S->>C: estado(reloj inyectado)
+  C-->>S: día/noche y eventos activos
+  S->>S: aplicar fallos, medir y vigilar
+  S->>DB: guardar_lectura()
+  S->>S: automatismos y regresión lineal
+  S->>G: sincronizar y escalar alarmas
+end
+UI->>F: instantanea(usuario)
+F-->>UI: Solo zonas del propietario
+U->>UI: Ver histórico
+UI->>F: lecturas(usuario, zona_id, variable)
+F->>F: comprobar pertenencia de zona
+F->>DB: ultimas_lecturas()
+F-->>UI: Lecturas del huerto propio

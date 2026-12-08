@@ -1,13 +1,11 @@
-"""Actuadores del invernadero (ventilación y riego).
-
-Actuador es una clase abstracta. El resto del sistema solo usa su interfaz
-(encender, apagar, efecto) sin saber si es ventilación o riego: polimorfismo.
-"""
-import time
+"""Actuadores polimórficos con control temporal y estados protegidos por RLock."""
+import math
 from abc import ABC, abstractmethod
+from datetime import datetime, timedelta
 from enum import Enum
+from threading import RLock
 
-from core.excepciones import ActuadorAveriadoError
+from core.excepciones import ActuadorAveriadoError, ConfiguracionInvalidaError
 
 
 class EstadoActuador(Enum):
@@ -18,95 +16,149 @@ class EstadoActuador(Enum):
 
 class Actuador(ABC):
     NOMBRE = "Actuador"
-    VARIABLE = ""  # variable que modifica: "temperatura", "humedad" o "luz"
-    REQUIERE_HORARIO = False  # ¿solo puede funcionar dentro del horario configurado?
-    PROGRAMABLE = False  # ¿se puede poner en marcha a horas fijas (programa de riego)?
+    VARIABLE = ""
+    REQUIERE_HORARIO = False
+    PROGRAMABLE = False
 
-    def __init__(self, id_actuador: str, zona_id: str):
-        self._id = id_actuador
-        self._zona_id = zona_id
+    def __init__(self, id_actuador: str, zona_id: str, reloj=datetime.now):
+        self._id, self._zona_id = id_actuador, zona_id
+        self._reloj = reloj
+        self._candado = RLock()
         self._estado = EstadoActuador.APAGADO
-        self._manual_hasta = 0.0  # instante hasta el que manda el usuario
-        self._encendido_en = 0.0  # instante en que se encendió por última vez
-        self._apagado_en = float("-inf")  # instante en que se apagó por última vez
-        self._origen = "manual"  # quién lo fuerza: "manual" (usuario) o "programado"
-
-    # --- Encapsulamiento: el estado solo cambia mediante métodos ---
-    @property
-    def id(self) -> str:
-        return self._id
+        self._manual_hasta = None
+        self._orden_manual = False
+        self._programado_hasta = None
+        self._encendido_en = None
+        self._apagado_en = None
 
     @property
-    def zona_id(self) -> str:
-        return self._zona_id
+    def id(self): return self._id
 
     @property
-    def estado(self) -> EstadoActuador:
-        return self._estado
+    def zona_id(self): return self._zona_id
 
     @property
-    def activo(self) -> bool:
-        return self._estado is EstadoActuador.ACTIVO
+    def tipo(self): return type(self).__name__
 
     @property
-    def tipo(self) -> str:
-        return type(self).__name__
+    def estado(self):
+        with self._candado:
+            return self._estado
 
     @property
-    def manual(self) -> bool:
-        """¿Está bajo control manual? Se desactiva solo al pasar el tiempo."""
-        return time.monotonic() < self._manual_hasta
+    def activo(self):
+        return self.estado is EstadoActuador.ACTIVO
 
     @property
-    def origen(self) -> str:
-        """Por qué está en marcha: manual, programado o automático."""
-        return self._origen if self.manual else "automático"
-
-    def forzar(self, segundos: float, origen: str = "manual") -> None:
-        """Lo enciende por orden de un usuario o del programa, ignorando los automatismos."""
-        self.encender()
-        self._origen = origen
-        self._manual_hasta = time.monotonic() + segundos
-
-    def recien_activo(self, segundos: float) -> bool:
-        """¿Está en marcha o lo estuvo hace menos de 'segundos'?"""
-        return self.activo or time.monotonic() - self._apagado_en < segundos
-
-    def encender(self) -> None:
-        if self._estado is EstadoActuador.AVERIADO:
-            raise ActuadorAveriadoError(f"{self.NOMBRE} {self._id} está averiado")
-        if self._estado is not EstadoActuador.ACTIVO:
-            self._encendido_en = time.monotonic()
-        self._estado = EstadoActuador.ACTIVO
+    def manual(self):
+        with self._candado:
+            return self._manual_hasta is not None and self._reloj() < self._manual_hasta
 
     @property
-    def segundos_activo(self) -> float:
-        """Tiempo que lleva encendido sin interrupción (0 si está apagado)."""
-        return time.monotonic() - self._encendido_en if self.activo else 0.0
+    def modo(self): return "MANUAL" if self.manual else "AUTO"
 
-    def apagar(self) -> None:
-        if self._estado is EstadoActuador.ACTIVO:
-            self._apagado_en = time.monotonic()
-        if self._estado is not EstadoActuador.AVERIADO:
+    @property
+    def caduca(self):
+        with self._candado:
+            return self._manual_hasta if self.manual else None
+
+    @property
+    def programado(self):
+        with self._candado:
+            return self._programado_hasta is not None and self._reloj() < self._programado_hasta
+
+    @property
+    def origen(self):
+        return "manual" if self.manual else ("programado" if self.programado else "automático")
+
+    def cambiar_modo(self, modo, encendido=False, segundos=300):
+        if modo not in ("MANUAL", "AUTO"):
+            raise ConfiguracionInvalidaError("El modo debe ser MANUAL o AUTO")
+        if not isinstance(encendido, bool):
+            raise ConfiguracionInvalidaError("La orden debe ser encendido o apagado")
+        if modo == "MANUAL":
+            try:
+                duracion = float(segundos)
+            except (TypeError, ValueError) as error:
+                raise ConfiguracionInvalidaError("Indica una duración válida") from error
+            if not math.isfinite(duracion) or not 1 <= duracion <= 86400:
+                raise ConfiguracionInvalidaError("La duración debe estar entre 1 y 86400 segundos")
+        with self._candado:
+            if modo == "MANUAL" and self._estado is EstadoActuador.AVERIADO:
+                raise ActuadorAveriadoError(f"{self.NOMBRE} {self.id} está averiado")
+            self._manual_hasta = self._reloj() + timedelta(seconds=duracion) if modo == "MANUAL" else None
+            self._programado_hasta = None
+            self._orden_manual = encendido
+            if modo == "MANUAL":
+                self.encender() if encendido else self.apagar()
+
+    def caducar_manual(self):
+        """Devuelve True una vez por caducidad; el simulador persiste y audita el cambio."""
+        with self._candado:
+            if self._manual_hasta is not None and self._reloj() >= self._manual_hasta:
+                self._manual_hasta = None
+                return True
+            return False
+
+    def aplicar_orden_manual(self):
+        with self._candado:
+            if self.manual:
+                self.encender() if self._orden_manual else self.apagar()
+
+    def forzar(self, segundos: float, origen: str = "manual"):
+        if origen == "manual":
+            self.cambiar_modo("MANUAL", True, segundos)
+        elif origen == "programado":
+            with self._candado:
+                if not self.manual:
+                    self.encender()
+                    self._programado_hasta = self._reloj() + timedelta(seconds=segundos)
+        else:
+            raise ConfiguracionInvalidaError("Origen de control desconocido")
+
+    def recien_activo(self, segundos: float):
+        with self._candado:
+            return self.activo or (self._apagado_en is not None and
+                                  (self._reloj() - self._apagado_en).total_seconds() < segundos)
+
+    def encender(self):
+        with self._candado:
+            if self._estado is EstadoActuador.AVERIADO:
+                raise ActuadorAveriadoError(f"{self.NOMBRE} {self.id} está averiado")
+            if not self.activo:
+                self._encendido_en = self._reloj()
+            self._estado = EstadoActuador.ACTIVO
+
+    @property
+    def segundos_activo(self):
+        with self._candado:
+            return (self._reloj() - self._encendido_en).total_seconds() if self.activo else 0
+
+    def apagar(self):
+        with self._candado:
+            if self.activo:
+                self._apagado_en = self._reloj()
+            if self._estado is not EstadoActuador.AVERIADO:
+                self._estado = EstadoActuador.APAGADO
+
+    def averiar(self):
+        with self._candado:
+            self._apagado_en = self._reloj() if self.activo else self._apagado_en
+            self._estado = EstadoActuador.AVERIADO
+            self._programado_hasta = None
+
+    def reparar(self):
+        with self._candado:
             self._estado = EstadoActuador.APAGADO
 
-    def averiar(self) -> None:
-        self._estado = EstadoActuador.AVERIADO
-
-    def reparar(self) -> None:
-        self._estado = EstadoActuador.APAGADO
+    @abstractmethod
+    def efecto(self) -> float: ...
 
     @abstractmethod
-    def efecto(self) -> float:
-        """Cambio que provoca en cada ciclo sobre su variable (0 si no actúa)."""
+    def debe_activarse(self, valor, minimo, maximo) -> bool: ...
 
     @abstractmethod
-    def debe_activarse(self, valor: float, minimo: float, maximo: float) -> bool:
-        """¿La lectura obliga a poner en marcha este actuador?"""
-
-    @abstractmethod
-    def debe_apagarse(self, valor: float, minimo: float, maximo: float, margen: float) -> bool:
-        """¿La lectura ya permite apagarlo? (con margen: histéresis)"""
+    def debe_apagarse(self, valor, minimo, maximo, margen) -> bool: ...
 
 
 class Ventilacion(Actuador):

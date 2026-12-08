@@ -1,6 +1,6 @@
 """Utilidades comunes a los tests: base de datos en memoria y reloj falso."""
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from db.repositorio import Repositorio
 
@@ -27,3 +27,6 @@ class Reloj:
 
     def __call__(self):
         return self.ahora
+
+    def avanzar(self, segundos):
+        self.ahora += timedelta(seconds=segundos)
