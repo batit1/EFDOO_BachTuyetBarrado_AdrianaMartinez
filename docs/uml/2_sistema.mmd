@@ -6,14 +6,16 @@ class Invernadero {
   +detener()
   +autenticar(nombre, password) Usuario
   +registrar(nombre, password) Usuario
+  +recuperar_usuario(nombre) Usuario
   +catalogo() list
   +anadir_zona(usuario, nombre, cultivo)
   +eliminar_zona(usuario, zona)
-  +instantanea(huerto) list
-  +alarmas(huerto) list
+  +instantanea(usuario) list
+  +alarmas(usuario) list
   +lecturas(usuario, zona, variable, n) list
-  +simular(usuario, zona, variable, delta)
   +forzar_riego(usuario, zona)
+  +configurar_actuador(usuario, zona, actuador, modo)
+  +clima_exterior() dict
   +reconocer_alarma(id, usuario)
   +configurar_horario(usuario, inicio, fin)
   +mover_zona(usuario, zona, x, y)
@@ -30,17 +32,34 @@ class ConstructorZona {
   +construir() Zona
 }
 class Simulador {
-  -cola : Queue
+  -candado : RLock
   +iniciar()
   +detener()
+  +paso()
+  +vigilar()
   +anadir_zona(zona)
   +quitar_zona(id)
   +instantanea(huerto) list
-  -_bucle_sensor()
-  -_bucle_consumidor()
+  +configurar_actuador(usuario, zona, actuador, modo)
+}
+class RelojSimulado {
+  +velocidad float
+}
+class ClimaExterior {
+  +estado(instante) EstadoClima
+  +condiciones_cultivo(perfil, instante) dict
+}
+class PlanificadorFallos {
+  +averiado(id, tipo, instante) bool
+}
+class PredictorLineal {
+  +registrar(zona, variable, instante, valor)
+  +prever(zona, variable, rango, instante) dict
 }
 class GestorAlarmas {
   +evaluar(zona)
+  +sincronizar(zona, descripciones, tipo)
+  +escalar()
   +reconocer(id, usuario)
 }
 class GestorHorario {
@@ -68,13 +87,16 @@ class Repositorio {
   +obtener_config()
   +guardar_config()
   +registrar_evento()
+  +guardar_modo()
 }
 class SQLite {
   <<database>>
   usuarios
+  nombres_retirados
   zonas
   lecturas
   alarmas
+  modos_actuadores
   eventos
   configuracion
 }
@@ -82,9 +104,11 @@ class Zona
 class ServicioAuth {
   +autenticar() Usuario
   +registrar(nombre, password) Usuario
-  +sembrar_usuarios()
+  +obtener_usuario(nombre) Usuario
 }
 Invernadero *-- Simulador
+Invernadero *-- RelojSimulado
+Invernadero *-- ClimaExterior
 Invernadero *-- GestorAlarmas
 Invernadero *-- GestorHorario
 Invernadero *-- BusEventos
@@ -92,6 +116,9 @@ Invernadero *-- ServicioAuth
 Invernadero ..> ConstructorZona : usa
 ConstructorZona ..> Zona : construye
 Simulador o-- "0..*" Zona
+Simulador *-- PlanificadorFallos
+Simulador *-- PredictorLineal
+Simulador --> ClimaExterior : consulta
 Simulador --> GestorAlarmas : evalúa zonas
 Simulador --> BusEventos : publica
 GestorAlarmas --> BusEventos : publica

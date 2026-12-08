@@ -1,35 +1,23 @@
 import unittest
 
-from auth.usuarios import (RECONOCER_ALARMA, SIMULAR, Administrador, Operario, ServicioAuth,
-                           Usuario, Visitante, crear_usuario, hashear, verificar)
+from auth.usuarios import ServicioAuth, Usuario, hashear, verificar
 from core import eventos
 from core.alarma import GestorAlarmas
 from core.cultivo import PerfilCultivo
-from core.excepciones import (CredencialesInvalidasError, PermisoDenegadoError,
+from core.excepciones import (CredencialesInvalidasError,
                               TransicionAlarmaError)
 from core.invernadero import ConstructorZona
 from tests.base import ConBaseDatos
 
 
 class TestUsuarios(ConBaseDatos):
-    def test_usuario_es_abstracto(self):
+    def test_usuario_solo_tiene_su_huerto(self):
+        usuario = Usuario("ana")
+        self.assertEqual(usuario.huerto, "ana")
+        with self.assertRaises(AttributeError):
+            usuario.huerto = "luis"
         with self.assertRaises(TypeError):
-            Usuario("x")
-
-    def test_permisos_distintos_por_rol(self):
-        self.assertTrue(Administrador("a").puede(SIMULAR))
-        self.assertTrue(Operario("o").puede(RECONOCER_ALARMA))
-        self.assertFalse(Operario("o").puede(SIMULAR))
-        self.assertFalse(Visitante("v").puede(RECONOCER_ALARMA))
-
-    def test_exigir_lanza_excepcion(self):
-        with self.assertRaises(PermisoDenegadoError):
-            Visitante("v").exigir(RECONOCER_ALARMA)
-
-    def test_factoria(self):
-        self.assertIsInstance(crear_usuario("o", "Operario"), Operario)
-        with self.assertRaises(ValueError):
-            crear_usuario("x", "Rey")
+            Usuario("ana", "luis")
 
     def test_contrasena_con_hash_y_sal(self):
         guardado = hashear("secreto")
@@ -40,10 +28,10 @@ class TestUsuarios(ConBaseDatos):
 
     def test_autenticacion(self):
         servicio = ServicioAuth()
-        servicio.sembrar_usuarios()
-        self.assertIsInstance(servicio.autenticar("admin", "admin123"), Administrador)
+        servicio.registrar("ana", "secreto1")
+        self.assertIsInstance(servicio.autenticar("ana", "secreto1"), Usuario)
         with self.assertRaises(CredencialesInvalidasError):
-            servicio.autenticar("admin", "mal")
+            servicio.autenticar("ana", "mal")
 
 
 class TestAlarmas(ConBaseDatos):
@@ -70,29 +58,35 @@ class TestAlarmas(ConBaseDatos):
         self.evaluar(15)  # sigue alta: no se duplica
         self.assertEqual(len(self.nuevas), 1)
 
-    def test_espera_feedback_aunque_la_condicion_termine(self):
+    def test_se_resuelve_sin_reconocimiento_al_volver_a_rango(self):
         self.evaluar(15)
         self.evaluar(0)  # vuelve a la normalidad
-        self.assertEqual(self.nuevas[0].estado, "Activa")  # sigue esperando al usuario
+        self.assertEqual(self.nuevas[0].estado, "Resuelta")
+        fila = self.repo.listar_alarmas()[0]
+        self.assertEqual(fila["estado"], "Resuelta")
+        self.assertIsNotNone(fila["ts_resuelta"])
+        self.assertIsNone(fila["reconocida_por"])
+        self.assertIsNone(fila["ts_reconocida"])
 
     def test_ciclo_activa_reconocida_resuelta(self):
         self.evaluar(15)
         alarma = self.nuevas[0]
-        self.gestor.reconocer(alarma.id, Operario("op"))
+        self.gestor.reconocer(alarma.id, Usuario("ana"))
         self.assertEqual(alarma.estado, "Reconocida")
         self.evaluar(0)
         self.assertEqual(alarma.estado, "Resuelta")
 
-    def test_visitante_no_puede_reconocer(self):
+    def test_reconocer_exige_zona_permitida(self):
         self.evaluar(15)
-        with self.assertRaises(PermisoDenegadoError):
-            self.gestor.reconocer(self.nuevas[0].id, Visitante("v"))
+        with self.assertRaises(TransicionAlarmaError):
+            self.gestor.reconocer(self.nuevas[0].id, Usuario("luis"), zonas_permitidas=set())
+        self.assertEqual(self.nuevas[0].estado, "Activa")
 
     def test_reconocer_dos_veces_falla(self):
         self.evaluar(15)
-        self.gestor.reconocer(self.nuevas[0].id, Operario("op"))
+        self.gestor.reconocer(self.nuevas[0].id, Usuario("ana"))
         with self.assertRaises(TransicionAlarmaError):
-            self.gestor.reconocer(self.nuevas[0].id, Operario("op"))
+            self.gestor.reconocer(self.nuevas[0].id, Usuario("ana"))
 
     def test_las_alarmas_se_guardan_en_sqlite(self):
         self.evaluar(15)

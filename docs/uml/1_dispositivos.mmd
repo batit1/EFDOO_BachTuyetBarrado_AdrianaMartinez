@@ -10,7 +10,9 @@ class Sensor {
   +VARIABLE
   +RANGO_FISICO
   +valor() float
-  +forzar(delta, gradual)
+  +desconectar()
+  +reconectar()
+  +marcar_obsoleto()
   +aplicar_efecto(delta)
   +relajar(factor)
   +leer() float
@@ -34,7 +36,11 @@ class Actuador {
   +REQUIERE_HORARIO
   +activo bool
   +manual bool
+  +modo str
+  +caduca datetime
   +segundos_activo float
+  +cambiar_modo(modo, encendido, segundos)
+  +caducar_manual() bool
   +encender()
   +apagar()
   +averiar()
@@ -79,6 +85,7 @@ class PerfilCultivo {
   +luz_min / luz_max
   +emoji / color
   +temp_base / hum_base / luz_pico
+  +respuesta_termica / perdida_humedad
   +rango(variable)
   +margen_de(variable)
 }

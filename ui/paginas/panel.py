@@ -1,102 +1,187 @@
 """Panel principal: plano interactivo del invernadero."""
 
 import json
+import time
 from datetime import datetime
 from urllib.parse import urlencode
 
-from nicegui import ui
+from nicegui import app, ui
 
-from auth.usuarios import CONFIGURAR, FORZAR_RIEGO, RECONOCER_ALARMA, SIMULAR
 from core.excepciones import InvernaderoError
 from ui import plano
 from ui.contexto import invernadero
+from ui import eliminacion
+from ui.exportacion import csv_exportar, pdf_historial
 from ui.marco import marco
-from ui.presentacion import estado_variable, opciones_historial, resumen_huerto
+from ui.presentacion import (estado_variable, minigrafica, motivo_alerta,
+                             opciones_historial, resumen_huerto)
 from ui.sesion import exigir_sesion
 
 
-def _fila_variable(zona: dict, variable: str) -> None:
+def _fila_variable(zona: dict, variable: str):
     valor, unidad = zona["lecturas"][variable]
     minimo, maximo = zona["rangos"][variable]
     texto, icono, color = estado_variable(zona, variable)
 
     with ui.row().classes("items-center justify-between w-full"):
         ui.label("Luz" if variable == "luz" else variable.capitalize()).classes("font-bold")
-        ui.label("—" if valor is None else f"{valor:g} {unidad}")
+        lectura = ui.label("—" if valor is None else f"{valor:g} {unidad}")
         ui.label(f"ideal: {minimo:g}–{maximo:g} {unidad}").classes("text-sm texto-secundario")
         with ui.row().classes("items-center gap-1"):
-            ui.icon(icono, color=color)
-            ui.label(texto).classes("text-sm")
+            simbolo = ui.icon(icono, color=color)
+            estado = ui.label(texto).classes("text-sm")
+
+    def actualizar(nueva: dict) -> None:
+        valor_nuevo, unidad_nueva = nueva["lecturas"][variable]
+        texto_nuevo, icono_nuevo, color_nuevo = estado_variable(nueva, variable)
+        lectura.set_text("—" if valor_nuevo is None else f"{valor_nuevo:g} {unidad_nueva}")
+        simbolo.name = icono_nuevo
+        simbolo.set_text_color(color_nuevo)
+        estado.set_text(texto_nuevo)
+
+    return actualizar
 
 
-def _abrir_detalle(zona_id: str, usuario) -> None:
+def _texto_actuador(actuador: dict, zona: dict) -> str:
+    activo = actuador["estado"] == "Activo"
+    if actuador["nombre"] == "Riego":
+        texto = f"Riego {plano.texto_estado_riego(actuador)}"
+    elif actuador["nombre"] == "Iluminación":
+        texto = f"Iluminación: {actuador['estado']}" + (
+            "" if activo or zona["en_horario"] else " (fuera de horario)")
+    else:
+        texto = f"{actuador['nombre']}: {actuador['estado']}"
+    texto += f" · {actuador['modo']}"
+    if actuador["caduca"]:
+        texto += f" hasta {actuador['caduca'].replace('T', ' ')[:16]}"
+    return texto
+
+
+def _abrir_detalle(zona_id: str, usuario, al_eliminar=None) -> None:
     """Ventana con el detalle de una zona; se actualiza cada segundo."""
     with ui.dialog() as dialogo, ui.card().classes("w-full max-w-lg gap-2"):
+        control_actual = {"actuador": None}
+        with ui.dialog() as control, ui.card().classes("w-full max-w-sm gap-3"):
+            titulo_control = ui.label().classes("text-lg font-bold")
+            modo = ui.select({"AUTO": "Automático", "MANUAL": "Manual"},
+                             value="AUTO", label="Modo").classes("w-full")
+            encendido = ui.switch("Encendido", value=False)
+            minutos = ui.number("Duración manual (minutos)", value=5, min=1, max=1440,
+                                step=1).classes("w-full")
 
-        @ui.refreshable
-        def contenido() -> None:
-            zona = next((z for z in invernadero.instantanea(usuario.huerto) if z["id"] == zona_id), None)
-            if zona is None:
-                ui.label("Esta zona ya no está disponible. Puedes cerrar su detalle.")
-                return
+            def actualizar_campos() -> None:
+                encendido.set_visibility(modo.value == "MANUAL")
+                minutos.set_visibility(modo.value == "MANUAL")
 
-            ui.label(f"{zona['emoji']} {zona['nombre']} ({zona['cultivo']})").classes("text-xl font-bold")
-            normal = zona["estado"] == "Normal"
-            ui.badge(zona["estado"], color="green" if normal else "red").classes("text-base")
-            ui.separator()
-
-            for variable in zona["lecturas"]:
-                _fila_variable(zona, variable)
-
-            horario = invernadero.horario_iluminacion(usuario.huerto)
-            ui.label(
-                f"Horario de iluminación: {horario['inicio']} – {horario['fin']} "
-                f"({'dentro' if horario['en_horario'] else 'fuera'} de horario)"
-            ).classes("text-sm texto-secundario")
-
-            ui.separator()
-            ui.label("Dispositivos").classes("font-bold")
-            for a in zona["actuadores"]:
-                activo = a["estado"] == "Activo"
-                if a["nombre"] == "Riego":
-                    texto = f"Riego {plano.texto_estado_riego(a)}"
-                elif a["nombre"] == "Iluminación":
-                    texto = f"Iluminación: {a['estado']}" + (
-                        "" if activo or zona["en_horario"] else " (fuera de horario)")
-                else:
-                    texto = f"{a['nombre']}: {a['estado']}" + (" (manual)" if a["manual"] else "")
-                with ui.row().classes("items-center gap-2"):
-                    ui.icon(
-                        "radio_button_checked" if activo else "radio_button_unchecked",
-                        color="green" if activo else "grey",
+            def guardar() -> None:
+                actuador = control_actual["actuador"]
+                try:
+                    invernadero.configurar_actuador(
+                        usuario, zona_id, actuador["id"], modo.value,
+                        bool(encendido.value), float(minutos.value or 0) * 60,
                     )
-                    ui.label(texto)
+                except (InvernaderoError, ValueError, TypeError) as error:
+                    ui.notify(str(error), type="negative")
+                    return
+                ui.notify(f"{actuador['nombre']}: modo {modo.value}", type="positive")
+                control.close()
+                actualizar_detalle()
 
-        contenido()
-        timer = ui.timer(1.0, contenido.refresh)
+            modo.on_value_change(actualizar_campos)
+            with ui.row().classes("w-full justify-end gap-2"):
+                ui.button("Cancelar", on_click=control.close).props("flat")
+                ui.button("Guardar control", on_click=guardar)
 
-        def regar() -> None:
-            try:
-                invernadero.forzar_riego(usuario, zona_id)
-                ui.notify("Riego forzado durante 5 segundos", type="positive")
-            except InvernaderoError as error:
-                ui.notify(str(error), type="negative")
+        def configurar(actuador: dict) -> None:
+            control_actual["actuador"] = actuador
+            titulo_control.set_text(f"Control de {actuador['nombre']}")
+            modo.set_value(actuador["modo"])
+            encendido.set_value(actuador["estado"] == "Activo")
+            minutos.set_value(5)
+            actualizar_campos()
+            control.open()
+
+        def controlar(actuador_id: str) -> None:
+            actual = next((z for z in invernadero.instantanea(usuario)
+                           if z["id"] == zona_id), None)
+            if actual is None:
+                ui.notify("Esta zona ya no está disponible.", type="warning")
+                return
+            actuador = next((a for a in actual["actuadores"]
+                             if a["id"] == actuador_id), None)
+            if actuador is not None:
+                configurar(actuador)
+
+        zona = next((z for z in invernadero.instantanea(usuario) if z["id"] == zona_id), None)
+        if zona is None:
+            ui.label("Esta zona ya no está disponible.")
+            return
+        ui.label(f"{zona['emoji']} {zona['nombre']} ({zona['cultivo']})").classes("text-xl font-bold")
+        insignia = ui.badge(zona["estado"]).classes("text-base")
+        ui.separator()
+        actualizar_variables = [_fila_variable(zona, variable) for variable in zona["lecturas"]]
+        horario_label = ui.label().classes("text-sm texto-secundario")
+        ui.separator()
+        ui.label("Dispositivos").classes("font-bold")
+        dispositivos = {}
+        for actuador in zona["actuadores"]:
+            activo = actuador["estado"] == "Activo"
+            with ui.row().classes("items-center justify-between w-full gap-2"):
+                simbolo = ui.icon("radio_button_checked" if activo else "radio_button_unchecked")
+                etiqueta = ui.label(_texto_actuador(actuador, zona)).classes("grow")
+                ui.button("Controlar", icon="tune",
+                          on_click=lambda id_=actuador["id"]: controlar(id_)) \
+                    .props(f'flat dense aria-label="Controlar {actuador["nombre"]}"')
+            dispositivos[actuador["id"]] = (simbolo, etiqueta)
+
+        def actualizar_detalle() -> None:
+            actual = next((z for z in invernadero.instantanea(usuario) if z["id"] == zona_id), None)
+            if actual is None:
+                timer.cancel()
+                dialogo.close()
+                return
+            normal = actual["estado"] == "Normal"
+            insignia.set_text(actual["estado"])
+            insignia.style("background:#176244;color:#fff" if normal else
+                           "background:#a31e19;color:#fff")
+            for actualizar in actualizar_variables:
+                actualizar(actual)
+            horario = invernadero.horario_iluminacion(usuario)
+            horario_label.set_text(
+                f"Horario de iluminación: {horario['inicio']} – {horario['fin']} "
+                f"({'dentro' if horario['en_horario'] else 'fuera'} de horario)")
+            for a in actual["actuadores"]:
+                simbolo, etiqueta = dispositivos[a["id"]]
+                simbolo.name = "radio_button_checked" if a["estado"] == "Activo" else "radio_button_unchecked"
+                simbolo.set_text_color("red" if a["estado"] == "Averiado" else
+                                      ("green" if a["estado"] == "Activo" else "grey"))
+                etiqueta.set_text(_texto_actuador(a, actual))
+
+        timer = ui.timer(1.0, actualizar_detalle)
+        actualizar_detalle()
 
         def confirmar_eliminar() -> None:
-            nombre = invernadero.nombre_zona(zona_id)
+            try:
+                nombre = invernadero.nombre_zona(usuario, zona_id)
+            except InvernaderoError as error:
+                ui.notify(str(error), type="negative")
+                return
             with ui.dialog() as confirmacion, ui.card().classes("gap-3"):
                 ui.label(f"¿Eliminar la zona «{nombre}»?").classes("text-lg font-bold")
                 ui.label("Se borrarán también sus lecturas y sus alarmas.").classes("texto-secundario")
 
                 def eliminar() -> None:
                     try:
-                        invernadero.eliminar_zona(usuario, zona_id)
+                        eliminacion.programar(usuario, zona_id)
                     except InvernaderoError as error:
                         ui.notify(str(error), type="negative")
                         return
-                    ui.notify(f"Zona «{nombre}» eliminada", type="positive")
+                    ui.notify(f"Zona «{nombre}» se eliminará en 10 segundos. Puedes deshacerlo.",
+                              type="warning")
                     confirmacion.close()
                     dialogo.close()
+                    if al_eliminar:
+                        al_eliminar()
 
                 with ui.row().classes("w-full justify-end gap-2"):
                     ui.button("Cancelar", on_click=confirmacion.close).props("flat")
@@ -107,11 +192,8 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
             ui.button("Ver histórico", icon="show_chart",
                       on_click=lambda: ui.navigate.to("/historial?" + urlencode({"zona": zona_id}))) \
                 .props("outline")
-            if usuario.puede(CONFIGURAR):
-                ui.button("Eliminar zona", icon="delete", on_click=confirmar_eliminar) \
-                    .props("flat color=negative")
-            if usuario.puede(FORZAR_RIEGO):
-                ui.button("Forzar riego", icon="water_drop", on_click=regar)
+            ui.button("Eliminar zona", icon="delete", on_click=confirmar_eliminar) \
+                .props("flat color=negative")
             ui.button("Cerrar", on_click=dialogo.close).props("flat")
 
     dialogo.on("hide", timer.cancel)
@@ -119,9 +201,8 @@ def _abrir_detalle(zona_id: str, usuario) -> None:
 
 
 def _dibujo(usuario) -> str:
-    huerto = usuario.huerto
-    return plano.svg_plano(invernadero.instantanea(huerto), invernadero.posiciones_zonas(huerto),
-                           invernadero.horario_iluminacion(huerto))
+    return plano.svg_plano(invernadero.instantanea(usuario), invernadero.posiciones_zonas(usuario),
+                           invernadero.horario_iluminacion(usuario))
 
 
 def _dialogo_anadir(usuario, al_crear) -> None:
@@ -169,33 +250,89 @@ def _dialogo_anadir(usuario, al_crear) -> None:
     dialogo.open()
 
 
+def _tour_bienvenida(usuario) -> None:
+    vistos = set(app.storage.user.get("tour_usuarios_v1", []))
+    if usuario.nombre in vistos:
+        return
+    pasos = [
+        ("Tu huerto de un vistazo", "El resumen muestra zonas en rango, alarmas pendientes y equipos activos."),
+        ("Explora el plano", "Pulsa una zona para consultar lecturas y controlar sus dispositivos. En móvil también verás tarjetas bajo el plano."),
+        ("Atiende las alarmas", "La bandeja distingue avisos y alarmas críticas; puedes reconocerlas y consultar su evolución."),
+        ("Consulta y programa", "Histórico muestra tendencias; Actividad guarda los cambios y Programación ajusta luz y riego."),
+    ]
+    indice = 0
+    with ui.dialog() as dialogo, ui.card().classes("w-full max-w-sm gap-3"):
+        progreso = ui.label().classes("texto-secundario text-sm")
+        titulo = ui.label().classes("text-xl font-bold")
+        descripcion = ui.label().classes("texto-secundario")
+
+        def cerrar() -> None:
+            vistos.add(usuario.nombre)
+            app.storage.user["tour_usuarios_v1"] = sorted(vistos)
+            dialogo.close()
+
+        def avanzar() -> None:
+            nonlocal indice
+            indice += 1
+            if indice >= len(pasos):
+                cerrar()
+            else:
+                mostrar()
+
+        def mostrar() -> None:
+            progreso.set_text(f"Paso {indice + 1} de {len(pasos)}")
+            titulo.set_text(pasos[indice][0])
+            descripcion.set_text(pasos[indice][1])
+            continuar.set_text("Terminar" if indice == len(pasos) - 1 else "Siguiente")
+
+        with ui.row().classes("w-full justify-between gap-2"):
+            ui.button("Saltar tour", on_click=cerrar).props("flat")
+            continuar = ui.button("Siguiente", on_click=avanzar)
+    mostrar()
+    dialogo.open()
+
+
 @ui.page("/", title="Panel · Invernadero")
 def panel() -> None:
     usuario = exigir_sesion()
     if usuario is None:
         return
-    puede_mover = usuario.puede(CONFIGURAR)
-    plano.preparar_pagina(editable=puede_mover)
+    plano.preparar_pagina(editable=True)
+    estado_tarjetas = {"ts": 0.0, "render": 0.0, "ids": None,
+                       "pendientes": None, "indicadores": {}}
+    zonas_visibles = []
+    alarmas_abiertas = []
 
     with marco(f"Huerto de {usuario.huerto}", usuario):
         with ui.card().classes("w-full gap-2"):
             resumen_titulo = ui.label().classes("text-xl font-bold").props('role="status"')
             resumen_detalle = ui.label().classes("texto-secundario")
+            exterior = ui.label().classes("text-sm texto-secundario")
             pendientes = ui.button("Ver alarmas pendientes", icon="notifications",
                                    on_click=lambda: ui.navigate.to("/alarmas")).props("outline")
+        with ui.row().classes("w-full gap-3"):
+            with ui.card().classes("tarjeta-metrica gap-1"):
+                ui.label("Zonas en rango").classes("texto-secundario text-sm")
+                metrica_zonas = ui.label("—").classes("text-2xl font-bold").props('role="status"')
+            with ui.card().classes("tarjeta-metrica gap-1"):
+                ui.label("Alarmas pendientes").classes("texto-secundario text-sm")
+                metrica_alarmas = ui.label("—").classes("text-2xl font-bold").props('role="status"')
+            with ui.card().classes("tarjeta-metrica gap-1"):
+                ui.label("Equipos activos").classes("texto-secundario text-sm")
+                metrica_equipos = ui.label("—").classes("text-2xl font-bold").props('role="status"')
         with ui.row().classes("w-full items-center justify-between gap-2"):
             contador_zonas = ui.label().classes("text-lg font-bold")
-            anadir = None
-            if puede_mover:
-                anadir = ui.button("Añadir zona", icon="add",
-                                   on_click=lambda: _dialogo_anadir(usuario, refrescar))
+            anadir = ui.button("Añadir zona", icon="add",
+                               on_click=lambda: _dialogo_anadir(usuario, refrescar))
         limite_zonas = ui.label().classes("texto-secundario text-sm")
 
         with ui.card().classes("w-full gap-2") as bienvenida:
-            ui.label("🌱 ¡Bienvenido a tu huerto!").classes("text-xl font-bold")
+            ui.label("Añade tu primera zona").classes("text-xl font-bold")
             ui.label("Todavía no tienes ninguna zona. Añade la primera eligiendo qué quieres "
-                     "plantar: el sistema simulará sus sensores y cuidará el cultivo.")
-        bienvenida.set_visibility(not invernadero.instantanea(usuario.huerto))
+                     "plantar. Podrás ver sus lecturas y configurar el riego y la iluminación.")
+            primera_zona = ui.button("Añade tu primera zona", icon="add",
+                                     on_click=lambda: _dialogo_anadir(usuario, refrescar))
+        bienvenida.set_visibility(not invernadero.instantanea(usuario))
 
         with ui.element("div").classes("plano-visor w-full"):
             with ui.element("div").classes("plano-lienzo"):
@@ -212,19 +349,74 @@ def panel() -> None:
                     on_click=lambda: ui.run_javascript("planoReset()"),
                 ).props('round dense color=primary aria-label="Centrar plano"').tooltip("Centrar plano")
 
+        @ui.refreshable
+        def avisos_eliminacion() -> None:
+            pendientes_ids = eliminacion.pendientes(usuario)
+            for zona in invernadero.instantanea(usuario):
+                if zona["id"] not in pendientes_ids:
+                    continue
+                with ui.card().classes("w-full gap-2"):
+                    ui.label(f"«{zona['nombre']}» se eliminará en unos segundos.") \
+                        .classes("font-semibold")
+                    ui.button("Deshacer eliminación", icon="undo",
+                              on_click=lambda id_=zona["id"]: deshacer(id_)).props("outline")
+
+        def deshacer(zona_id: str) -> None:
+            if eliminacion.deshacer(usuario, zona_id):
+                ui.notify("Eliminación cancelada", type="positive")
+            refrescar()
+
+        avisos_eliminacion()
+        ui.label("Estado de las zonas · últimas 24 horas").classes("text-xl font-bold")
+        esqueleto_zonas = ui.skeleton(type="rect").classes("w-full h-40")
+
+        @ui.refreshable
+        def tarjetas_zonas() -> None:
+            if not zonas_visibles:
+                return
+            with ui.element("div").classes("grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 w-full"):
+                for zona in zonas_visibles:
+                    indicador = estado_tarjetas["indicadores"].get(zona["id"], {})
+                    salud = indicador.get("salud")
+                    motivo = motivo_alerta(zona, alarmas_abiertas)
+                    alerta = zona["estado"] != "Normal" or any(
+                        a["zona_id"] == zona["id"] and a["estado"] == "Activa"
+                        for a in alarmas_abiertas)
+                    with ui.card().classes("tarjeta-zona alerta w-full gap-2" if alerta else
+                                           "tarjeta-zona w-full gap-2"):
+                        with ui.row().classes("w-full items-center justify-between gap-2"):
+                            ui.label(f"{zona['emoji']} {zona['nombre']}").classes("text-lg font-bold break-words")
+                            ui.badge(zona["cultivo"], color="primary")
+                        ui.label("Salud 24 h: sin datos" if salud is None else f"Salud 24 h: {salud} %") \
+                            .classes("font-semibold")
+                        if salud is not None:
+                            with ui.element("div").classes("w-full").style(
+                                    "height:8px;background:#d6e5d9;border-radius:8px;overflow:hidden") \
+                                    .props(f'role="progressbar" aria-label="Salud de {zona["nombre"]}" '
+                                           f'aria-valuenow="{salud}" aria-valuemin="0" aria-valuemax="100"'):
+                                ui.element("div").style(
+                                    f"width:{salud}%;height:100%;background:"
+                                    f"{'#176244' if salud >= 80 else '#a31e19'}")
+                        ui.html(minigrafica(indicador.get("temperatura", []),
+                                            zona["rangos"]["temperatura"], zona["nombre"]), sanitize=False)
+                        ui.label(motivo).classes("texto-secundario break-words")
+                        ui.button("Ver detalle", icon="open_in_new",
+                                  on_click=lambda id_=zona["id"]: _abrir_detalle(id_, usuario, refrescar)) \
+                            .props(f'outline aria-label="Ver detalle de {zona["nombre"]}"')
+
+        tarjetas_zonas()
+
         ayuda = (
             "Pulsa una zona para ver su detalle. Ctrl (⌘ en Mac) + rueda del ratón para el zoom; "
             "arrastra el fondo para mover el plano."
         )
-        if puede_mover:
-            ayuda += " Como administrador, arrastra una zona para recolocarla: la posición se guarda."
+        ayuda += " Arrastra una zona para recolocarla: la posición se guarda."
         with ui.expansion("Cómo usar el plano", icon="help_outline").classes("w-full"):
             ui.label(ayuda).classes("text-sm texto-secundario")
             ui.label("Con teclado: Tab selecciona una zona; Enter o espacio abre su detalle.") \
                 .classes("text-sm texto-secundario")
-            if puede_mover:
-                ui.button("Restablecer posiciones", icon="restart_alt",
-                          on_click=lambda: restablecer()).props("flat dense")
+            ui.button("Restablecer posiciones", icon="restart_alt",
+                      on_click=lambda: restablecer()).props("flat dense")
 
     def mover(e) -> None:
         try:
@@ -242,29 +434,55 @@ def panel() -> None:
             refrescar()
 
     def refrescar() -> None:
-        zonas = invernadero.instantanea(usuario.huerto)
-        resumen = resumen_huerto(zonas, invernadero.alarmas(usuario.huerto, solo_abiertas=True))
+        nonlocal zonas_visibles, alarmas_abiertas
+        pendientes_ids = eliminacion.pendientes(usuario)
+        zonas = [z for z in invernadero.instantanea(usuario) if z["id"] not in pendientes_ids]
+        zonas_visibles = zonas
+        clima = invernadero.clima_exterior()
+        fenomenos = ", ".join(clima["eventos"]) or "sin eventos"
+        exterior.set_text(
+            f"Exterior: {clima['temperatura']:.1f} °C · humedad {clima['humedad']:.0f} % · "
+            f"viento {clima['viento']:.1f} m/s · {fenomenos}"
+        )
+        alarmas_abiertas = invernadero.alarmas(usuario, solo_abiertas=True)
+        resumen = resumen_huerto(zonas, alarmas_abiertas)
         resumen_titulo.set_text(resumen["titulo"])
         resumen_detalle.set_text(resumen["detalle"])
         resumen_titulo.classes("resumen-alerta" if resumen["atencion"] else "resumen-correcto",
                                remove="resumen-correcto" if resumen["atencion"] else "resumen-alerta")
         pendientes.set_text(f"Ver alarmas pendientes ({resumen['pendientes']})")
         pendientes.set_visibility(resumen["pendientes"] > 0)
-        capacidad = invernadero.capacidad_zonas(usuario.huerto)
+        metrica_zonas.set_text(f"{sum(z['estado'] == 'Normal' and all(v[0] is not None for v in z['lecturas'].values()) for z in zonas)} / {len(zonas)}")
+        metrica_alarmas.set_text(str(resumen["pendientes"]))
+        metrica_equipos.set_text(str(sum(a["estado"] == "Activo" for z in zonas for a in z["actuadores"])))
+        capacidad = invernadero.capacidad_zonas(usuario)
         contador_zonas.set_text(f"Zonas: {capacidad['actuales']} de {capacidad['maximo']}")
         limite_zonas.set_text(capacidad["motivo"])
-        limite_zonas.set_visibility(bool(capacidad["motivo"]) and puede_mover)
-        if anadir is not None:
-            anadir.set_enabled(capacidad["puede_anadir"])
+        limite_zonas.set_visibility(bool(capacidad["motivo"]))
+        anadir.set_enabled(capacidad["puede_anadir"])
+        primera_zona.set_enabled(capacidad["puede_anadir"])
         bienvenida.set_visibility(not zonas)
-        svg = plano.svg_plano(zonas, invernadero.posiciones_zonas(usuario.huerto),
-                              invernadero.horario_iluminacion(usuario.huerto))
+        ids = tuple(z["id"] for z in zonas)
+        cambio_zonas = ids != estado_tarjetas["ids"]
+        if cambio_zonas or time.monotonic() - estado_tarjetas["ts"] >= 30:
+            estado_tarjetas["indicadores"] = invernadero.indicadores_zonas(usuario)
+            estado_tarjetas["ids"], estado_tarjetas["ts"] = ids, time.monotonic()
+            esqueleto_zonas.set_visibility(False)
+        if cambio_zonas or time.monotonic() - estado_tarjetas["render"] >= 5:
+            tarjetas_zonas.refresh()
+            estado_tarjetas["render"] = time.monotonic()
+        if pendientes_ids != estado_tarjetas["pendientes"]:
+            avisos_eliminacion.refresh()
+            estado_tarjetas["pendientes"] = pendientes_ids
+        svg = plano.svg_plano(zonas, invernadero.posiciones_zonas(usuario),
+                              invernadero.horario_iluminacion(usuario))
         ui.run_javascript(f"window.actualizarPlano({json.dumps(svg)})")
 
-    ui.on("zona_click", lambda e: _abrir_detalle(e.args["id"], usuario))
+    ui.on("zona_click", lambda e: _abrir_detalle(e.args["id"], usuario, refrescar))
     ui.on("zona_mover", mover)
-    refrescar()
+    ui.timer(0.05, refrescar, once=True)
     ui.timer(1.0, refrescar)
+    ui.timer(0.5, lambda: _tour_bienvenida(usuario), once=True)
 
 
 @ui.page("/historial", title="Histórico · Invernadero")
@@ -273,66 +491,104 @@ def historial(zona: str = "") -> None:
     if usuario is None:
         return
 
-    solicitada = zona
-    zonas = {z["id"]: f"{z['emoji']} {z['nombre']}" for z in invernadero.instantanea(usuario.huerto)}
+    zonas = {z["id"]: f"{z['emoji']} {z['nombre']}" for z in invernadero.instantanea(usuario)}
     variables = {"temperatura": "Temperatura", "humedad": "Humedad", "luz": "Luz"}
     unidades = {"temperatura": "°C", "humedad": "%", "luz": "lux"}
+    periodos = {1: "1 hora", 24: "24 horas", 168: "7 días"}
+    esperando = False
 
     with marco("Histórico de lecturas", usuario, "/historial"):
         if not zonas:
-            ui.label("Tu huerto aún no tiene zonas. Añade una desde el Panel para ver sus lecturas.")
-            ui.button("Ir al panel", on_click=lambda: ui.navigate.to("/"))
+            with ui.card().classes("w-full estado-vacio gap-2"):
+                ui.icon("show_chart", size="lg")
+                ui.label("Aún no hay zonas para consultar.").classes("font-semibold")
+                ui.button("Añadir mi primera zona", on_click=lambda: ui.navigate.to("/"))
             return
-        if solicitada and solicitada not in zonas:
+        if zona and zona not in zonas:
             ui.label("La zona del enlace no está disponible en tu huerto. Selecciona otra.") \
                 .props('role="status"')
-        with ui.row().classes("w-full items-center gap-4"):
-            selector_zona = ui.select(zonas, value=solicitada if solicitada in zonas else next(iter(zonas)),
-                                      label="Zona").classes("w-full sm:w-64")
-            variable = ui.select(variables, value="temperatura", label="Variable").classes("w-full sm:w-48")
-            actualizar = ui.button("Actualizar", icon="refresh").props("outline")
-
-        esperando = False
+        with ui.card().classes("w-full gap-3"):
+            with ui.row().classes("w-full items-end gap-3"):
+                selector_zona = ui.select(zonas, value=zona if zona in zonas else next(iter(zonas)),
+                                          label="Zona").classes("w-full sm:w-52")
+                variable = ui.select(variables, value="temperatura", label="Variable") \
+                    .classes("w-full sm:w-40")
+                periodo = ui.select(periodos, value=24, label="Periodo").classes("w-full sm:w-40")
+                ui.button("Actualizar", icon="refresh", on_click=lambda: dibujar_grafica.refresh()) \
+                    .props("outline")
+            with ui.row().classes("w-full gap-2"):
+                ui.button("Exportar CSV", icon="download", on_click=lambda: exportar_csv()) \
+                    .props("outline")
+                ui.button("Exportar PDF", icon="picture_as_pdf", on_click=lambda: exportar_pdf()) \
+                    .props("outline")
+        esqueleto = ui.skeleton(type="rect").classes("w-full h-80")
 
         @ui.refreshable
         def dibujar_grafica() -> None:
             nonlocal esperando
             esperando = False
-            actuales = {z["id"]: z for z in invernadero.instantanea(usuario.huerto)}
+            actuales = {z["id"]: z for z in invernadero.instantanea(usuario)}
             seleccionada = actuales.get(selector_zona.value)
-            selector_zona.set_options({id_zona: f"{z['emoji']} {z['nombre']}"
-                                       for id_zona, z in actuales.items()})
             if seleccionada is None:
-                ui.label("Esta zona ya no está disponible. Selecciona otra o vuelve al panel.")
+                ui.label("La zona ya no está disponible. Elige otra o vuelve al panel.")
                 return
             try:
-                lecturas = invernadero.lecturas(usuario, selector_zona.value, variable.value, n=120)
+                datos = invernadero.lecturas_periodo(usuario, selector_zona.value,
+                                                     variable.value, periodo.value)
             except InvernaderoError as error:
-                ui.label(str(error))
+                ui.label(str(error)).props('role="alert"')
                 return
-
-            rango = seleccionada["rangos"][variable.value]
+            esqueleto.set_visibility(False)
+            lecturas = datos["filas"]
+            rango = datos["rango"]
             ui.label(f"{seleccionada['cultivo']} · Rango ideal: {rango[0]:g}–{rango[1]:g} "
                      f"{unidades[variable.value]} (franja verde)").classes("texto-secundario text-sm")
             if variable.value == "luz":
                 ui.label("Fuera del horario de iluminación, la oscuridad es esperada.") \
                     .classes("texto-secundario text-sm")
-
             if not lecturas:
                 esperando = True
-                ui.label("Esperando las primeras lecturas. Se reintentará automáticamente cada 2 segundos.") \
-                    .props('role="status"')
+                with ui.card().classes("w-full estado-vacio gap-2"):
+                    ui.label("Aún no hay lecturas en este periodo.")
+                    ui.button("Volver al panel", on_click=lambda: ui.navigate.to("/"))
                 return
-
             ui.echart(opciones_historial(lecturas, variables[variable.value],
-                                         unidades[variable.value], rango)).classes("w-full h-80")
+                                         unidades[variable.value], rango,
+                                         oscuro=bool(app.storage.user.get("oscuro", False)))) \
+                .classes("w-full h-80") \
+                .props('aria-label="Gráfica histórica con zoom y rango ideal"')
             ui.label(f"Última lectura: {lecturas[-1]['ts'].replace('T', ' ')}") \
                 .classes("texto-secundario text-sm")
 
-        selector_zona.on_value_change(dibujar_grafica.refresh)
-        variable.on_value_change(dibujar_grafica.refresh)
-        actualizar.on_click(dibujar_grafica.refresh)
-        dibujar_grafica()
+        def exportar_csv() -> None:
+            try:
+                datos = invernadero.lecturas_periodo(usuario, selector_zona.value,
+                                                     variable.value, periodo.value, reducir=False)
+            except InvernaderoError as error:
+                ui.notify(str(error), type="negative")
+                return
+            filas = [(f["ts"], f["valor"]) for f in datos["filas"]]
+            ui.download(csv_exportar(("Fecha", f"{variables[variable.value]} ({unidades[variable.value]})"),
+                                    filas),
+                        filename=f"historico-{selector_zona.value}-{variable.value}.csv",
+                        media_type="text/csv")
+
+        def exportar_pdf() -> None:
+            try:
+                datos = invernadero.lecturas_periodo(usuario, selector_zona.value,
+                                                     variable.value, periodo.value)
+            except InvernaderoError as error:
+                ui.notify(str(error), type="negative")
+                return
+            informe = pdf_historial(f"Histórico · {zonas[selector_zona.value]} · {variables[variable.value]}",
+                                    f"Periodo: {periodos[periodo.value]}", datos["filas"], datos["rango"])
+            ui.download(informe, filename=f"historico-{selector_zona.value}-{variable.value}.pdf",
+                        media_type="application/pdf")
+
+        for campo in (selector_zona, variable, periodo):
+            campo.on_value_change(dibujar_grafica.refresh)
+        ui.on("tema_cambiado", lambda _: dibujar_grafica.refresh())
+        ui.timer(0.05, dibujar_grafica, once=True)
         ui.timer(2.0, lambda: dibujar_grafica.refresh() if esperando else None)
 
 
@@ -343,9 +599,27 @@ def alarmas() -> None:
         return
 
     with marco("Alarmas", usuario, "/alarmas"):
-        with ui.row().classes("w-full items-center justify-between gap-2"):
-            mostrar_recientes = ui.switch("Mostrar alarmas recientes")
-            actualizar = ui.button("Actualizar", icon="refresh").props("outline")
+        ui.label("Revisa qué ocurre en el huerto y reconoce las alarmas que has visto.") \
+            .classes("texto-secundario")
+        with ui.card().classes("w-full gap-3"):
+            with ui.row().classes("w-full items-end gap-3"):
+                filtro_estado = ui.select({"Activa": "Pendientes", "Reconocida": "Reconocidas",
+                                           "Resuelta": "Resueltas", "Todas": "Todas"},
+                                          value="Activa", label="Estado").classes("w-full sm:w-48")
+                filtro_severidad = ui.select({"Todas": "Todas", "AVISO": "Aviso",
+                                              "CRITICA": "Crítica"}, value="Todas",
+                                             label="Severidad").classes("w-full sm:w-48")
+                actualizar = ui.button("Actualizar", icon="refresh").props("outline")
+            with ui.row().classes("w-full items-center gap-3"):
+                ui.button("Activar avisos del navegador", icon="notifications_active") \
+                    .on("click", js_handler="() => window.invernaderoActivarAvisos()") \
+                    .props("outline")
+                silencio = ui.switch("Silenciar alarmas críticas",
+                                     value=app.storage.user.get("silenciar_criticas", False))
+                silencio.on_value_change(
+                    lambda: app.storage.user.__setitem__("silenciar_criticas", bool(silencio.value)))
+            ui.label("El sonido y la vibración requieren que el navegador permita avisos. "
+                     "Silenciar conserva los indicadores visuales.").classes("texto-secundario text-sm")
 
         consulta_anterior = None
 
@@ -361,36 +635,43 @@ def alarmas() -> None:
         @ui.refreshable
         def mostrar_alarmas() -> None:
             nonlocal consulta_anterior
-            filas = invernadero.alarmas(usuario.huerto, solo_abiertas=not mostrar_recientes.value)
+            filas = invernadero.alarmas(usuario, limite=-1)
             consulta_anterior = filas
-            if not mostrar_recientes.value:
-                filas = [fila for fila in filas if fila["estado"] == "Activa"]
+            if filtro_estado.value != "Todas":
+                filas = [fila for fila in filas if fila["estado"] == filtro_estado.value]
+            if filtro_severidad.value != "Todas":
+                filas = [fila for fila in filas if fila["severidad"] == filtro_severidad.value]
 
             if not filas:
-                mensaje = (
-                    "Todavía no hay alarmas registradas."
-                    if mostrar_recientes.value
-                    else "No hay alarmas pendientes de reconocer."
-                )
-                with ui.card().classes("w-full"):
-                    ui.label(mensaje)
+                with ui.card().classes("w-full estado-vacio gap-2"):
+                    ui.icon("verified", size="lg")
+                    ui.label("No hay alarmas con estos filtros.")
+                    ui.button("Ver todas", on_click=lambda: (filtro_estado.set_value("Todas"),
+                                                              filtro_severidad.set_value("Todas"))) \
+                        .props("outline")
                 return
 
             estados = {
-                "Activa": ("Pendiente de reconocer", "red"),
-                "Reconocida": ("Reconocida", "orange-9"),
-                "Resuelta": ("Resuelta", "green-8"),
+                "Activa": ("Pendiente de reconocer", "#a31e19"),
+                "Reconocida": ("Reconocida", "#8a5100"),
+                "Resuelta": ("Resuelta", "#176244"),
             }
 
             for fila in filas:
                 etiqueta, color = estados[fila["estado"]]
+                gravedad = fila.get("severidad", "AVISO")
                 fecha = fila["ts"].replace("T", " · ", 1)
-                with ui.card().classes("w-full gap-1"):
+                with ui.card().classes("w-full gap-2 tarjeta-alarma") \
+                        .style("border-left: 5px solid #b3261e" if gravedad == "CRITICA" else
+                               "border-left: 5px solid #9a6200"):
                     with ui.row().classes("w-full items-center justify-between gap-2"):
                         ui.label(fila["descripcion"]).classes("text-lg font-bold")
-                        ui.badge(etiqueta, color=color)
+                        ui.badge(etiqueta).style(f"background:{color};color:#fff")
+                        ui.badge(gravedad).style("background:#a31e19;color:#fff" if gravedad == "CRITICA"
+                                                 else "background:#8a5100;color:#fff")
 
-                    ui.label(f"{fila['zona']} · {fecha}").classes("text-sm texto-secundario")
+                    ui.label(f"{fila['zona']} · {fecha} · {fila.get('tipo', 'UMBRAL')}") \
+                        .classes("text-sm texto-secundario")
 
                     if fila["reconocida_por"] and fila["ts_reconocida"]:
                         fecha_reconocida = fila["ts_reconocida"].replace("T", " · ", 1)
@@ -398,108 +679,26 @@ def alarmas() -> None:
                             f"Reconocida por {fila['reconocida_por']} · {fecha_reconocida}"
                         ).classes("text-sm")
 
-                    if fila["estado"] == "Activa" and usuario.puede(RECONOCER_ALARMA):
+                    if fila["estado"] == "Activa":
                         ui.button(
                             "Reconocer",
                             icon="done",
                             on_click=lambda id_alarma=fila["id"]: reconocer(id_alarma),
                         ).props("outline")
+                    elif fila["estado"] == "Resuelta" and fila.get("ts_resuelta"):
+                        ui.label("Resuelta el " + fila["ts_resuelta"].replace("T", " · ", 1)) \
+                            .classes("text-sm texto-secundario")
 
         def revisar_alarmas() -> None:
-            filas = invernadero.alarmas(usuario.huerto, solo_abiertas=not mostrar_recientes.value)
+            filas = invernadero.alarmas(usuario, limite=-1)
             if filas != consulta_anterior:
                 mostrar_alarmas.refresh()
 
-        mostrar_recientes.on_value_change(mostrar_alarmas.refresh)
+        filtro_estado.on_value_change(mostrar_alarmas.refresh)
+        filtro_severidad.on_value_change(mostrar_alarmas.refresh)
         actualizar.on_click(mostrar_alarmas.refresh)
         mostrar_alarmas()
         ui.timer(1.0, revisar_alarmas)
-
-        if usuario.puede(SIMULAR):
-            with ui.expansion("Herramientas de simulación", icon="science").classes("w-full"):
-                pruebas = {
-                    "temperatura": ("Temperatura", 12),
-                    "humedad": ("Humedad", 15),
-                    "luz": ("Luz", -40000),  # sombra total: ni la lámpara llega al mínimo
-                }
-                zonas = {}
-                variables_por_zona = {}
-                for zona in invernadero.instantanea(usuario.huerto):
-                    variables = {
-                        variable: nombre
-                        for variable, (nombre, _) in pruebas.items()
-                        if variable in zona["lecturas"]
-                    }
-                    if variables:
-                        zonas[zona["id"]] = f"{zona['emoji']} {zona['nombre']}"
-                        variables_por_zona[zona["id"]] = variables
-
-                if zonas:
-                    primera_zona = next(iter(zonas))
-                    variables_iniciales = variables_por_zona[primera_zona]
-
-                    def ajustar_prueba(*, restablecer: bool = False) -> None:
-                        variable = variable_prueba.value
-                        delta = 0 if restablecer else pruebas[variable][1]
-                        try:
-                            invernadero.simular(
-                                usuario, zona_prueba.value, variable, delta,
-                                gradual=not restablecer,
-                            )
-                        except InvernaderoError as error:
-                            ui.notify(str(error), type="negative")
-
-                    with ui.row().classes("w-full items-center gap-2"):
-                        zona_prueba = ui.select(
-                            zonas, value=primera_zona, label="Zona de prueba",
-                        ).classes("w-48")
-                        variable_prueba = ui.select(
-                            variables_iniciales,
-                            value=next(iter(variables_iniciales)),
-                            label="Variable",
-                        ).classes("w-40")
-                        ui.button(
-                            "Simular prueba", icon="science", on_click=lambda: ajustar_prueba(),
-                        ).props("outline")
-                        ui.button(
-                            "Restablecer lectura", icon="restart_alt",
-                            on_click=lambda: ajustar_prueba(restablecer=True),
-                        ).props("flat")
-
-                    lectura_prueba = ui.label()
-
-                    def actualizar_lectura() -> None:
-                        variable = variable_prueba.value
-                        zona = next(
-                            (z for z in invernadero.instantanea(usuario.huerto) if z["id"] == zona_prueba.value),
-                            None,
-                        )
-                        if zona is None or variable not in zona["lecturas"]:
-                            lectura_prueba.set_text("Lectura no disponible.")
-                            return
-
-                        valor, unidad = zona["lecturas"][variable]
-                        minimo, maximo = zona["rangos"][variable]
-                        actual = "—" if valor is None else f"{valor:g} {unidad}"
-                        if variable == "luz" and valor is not None:
-                            actual = f"{valor:,.0f} {unidad}".replace(",", ".")
-                        nombre = pruebas[variable][0]
-                        lectura_prueba.set_text(
-                            f"{nombre} actual: {actual} · Rango ideal: {minimo:g}–{maximo:g} {unidad}"
-                        )
-
-                    def cambiar_zona() -> None:
-                        variables = variables_por_zona[zona_prueba.value]
-                        variable = variable_prueba.value
-                        if variable not in variables:
-                            variable = next(iter(variables))
-                        variable_prueba.set_options(variables, value=variable)
-                        actualizar_lectura()
-
-                    zona_prueba.on_value_change(cambiar_zona)
-                    variable_prueba.on_value_change(actualizar_lectura)
-                    actualizar_lectura()
-                    ui.timer(1.0, actualizar_lectura)
 
 
 @ui.page("/programacion", title="Programación · Invernadero")
@@ -507,12 +706,9 @@ def programacion() -> None:
     usuario = exigir_sesion()
     if usuario is None:
         return
-    if not usuario.puede(CONFIGURAR):
-        ui.navigate.to("/")
-        return
 
-    luz = invernadero.horario_iluminacion(usuario.huerto)
-    riego = invernadero.programa_riego(usuario.huerto)
+    luz = invernadero.horario_iluminacion(usuario)
+    riego = invernadero.programa_riego(usuario)
     horas_elegidas = [h.strip() for h in riego["horas"].split(",") if h.strip()]
     guardado_luz = (luz["inicio"], luz["fin"])
     guardado_riego = (tuple(horas_elegidas), riego["duracion"])
@@ -552,7 +748,7 @@ def programacion() -> None:
             estado_luz = ui.label().classes("text-sm texto-secundario")
 
             def mostrar_luz() -> None:
-                h = invernadero.horario_iluminacion(usuario.huerto)
+                h = invernadero.horario_iluminacion(usuario)
                 estado_luz.set_text(
                     f"Horario guardado: {h['inicio']} – {h['fin']} · "
                     f"ahora mismo estamos {'dentro' if h['en_horario'] else 'fuera'} del horario."
@@ -632,7 +828,7 @@ def programacion() -> None:
             estado_riego = ui.label().classes("text-sm texto-secundario")
 
             def mostrar_riego() -> None:
-                r = invernadero.programa_riego(usuario.huerto)
+                r = invernadero.programa_riego(usuario)
                 estado_riego.set_text(
                     f"Programa guardado: {r['horas'] or 'sin horas'} · {r['duracion']} s por riego.")
 

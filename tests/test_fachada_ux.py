@@ -16,21 +16,19 @@ class TestFachadaUX(ConBaseDatos):
         super().tearDown()
 
     def test_capacidad_por_huerto_y_recuperacion_al_eliminar(self):
-        self.assertEqual(self.inv.capacidad_zonas("ana"), {
+        self.assertEqual(self.inv.capacidad_zonas(self.ana), {
             "actuales": 0, "maximo": MAX_ZONAS_HUERTO, "puede_anadir": True, "motivo": ""})
-        self.assertEqual(self.inv.capacidad_zonas("admin")["actuales"], 5)
         for i in range(MAX_ZONAS_HUERTO):
             ultima = self.inv.anadir_zona(self.ana, f"Zona {i}", "Tomate")
-        llena = self.inv.capacidad_zonas("ana")
+        llena = self.inv.capacidad_zonas(self.ana)
         self.assertFalse(llena["puede_anadir"])
         self.assertTrue(llena["motivo"])
         self.inv.eliminar_zona(self.ana, ultima)
-        self.assertTrue(self.inv.capacidad_zonas("ana")["puede_anadir"])
-        self.assertEqual(self.inv.capacidad_zonas("admin")["actuales"], 5)
+        self.assertTrue(self.inv.capacidad_zonas(self.ana)["puede_anadir"])
 
     def test_capacidad_tiene_en_cuenta_el_limite_global(self):
-        with patch("core.invernadero.MAX_ZONAS_TOTAL", 5):
-            capacidad = self.inv.capacidad_zonas("ana")
+        with patch("core.invernadero.MAX_ZONAS_TOTAL", 0):
+            capacidad = self.inv.capacidad_zonas(self.ana)
             self.assertEqual(capacidad["actuales"], 0)
             self.assertFalse(capacidad["puede_anadir"])
             self.assertIn("sistema", capacidad["motivo"])

@@ -1,10 +1,10 @@
 import unittest
 from datetime import time
 
-from auth.usuarios import Administrador, Visitante
+from auth.usuarios import Usuario
 from core.actuadores import Iluminacion, Ventilacion
 from core.cultivo import TOMATE, PerfilCultivo
-from core.excepciones import HorarioInvalidoError, PermisoDenegadoError
+from core.excepciones import HorarioInvalidoError
 from core.horario import GestorHorario, Horario
 from core.invernadero import ConstructorZona
 from core.programacion import ProgramaRiego
@@ -29,17 +29,13 @@ class TestHorario(ConBaseDatos):
 
     def test_se_guarda_en_sqlite_y_sobrevive_al_reinicio(self):
         reloj = Reloj()
-        GestorHorario(reloj).establecer(Administrador("admin"), "07:30", "21:15")
+        GestorHorario(reloj).establecer(Usuario("admin"), "07:30", "21:15")
         otro = GestorHorario(reloj)  # como arrancar la aplicación de nuevo
         self.assertEqual(otro.horario.texto, "07:30 – 21:15")
 
-    def test_solo_el_administrador_configura(self):
-        with self.assertRaises(PermisoDenegadoError):
-            GestorHorario(Reloj()).establecer(Visitante("v"), "07:00", "20:00")
-
     def test_hora_mal_escrita(self):
         with self.assertRaises(HorarioInvalidoError):
-            GestorHorario(Reloj()).establecer(Administrador("a"), "25:99", "20:00")
+            GestorHorario(Reloj()).establecer(Usuario("a"), "25:99", "20:00")
 
 
 class TestZonaIluminacion(ConBaseDatos):
@@ -108,20 +104,18 @@ class TestProgramaRiego(ConBaseDatos):
 
     def test_configurar_y_persistir(self):
         reloj = Reloj()
-        ProgramaRiego(reloj).establecer(Administrador("a"), "06:15, 12:00 ; 18:45", 10)
+        ProgramaRiego(reloj).establecer(Usuario("a"), "06:15, 12:00 ; 18:45", 10)
         otro = ProgramaRiego(reloj)
         self.assertEqual(otro.horas, ("06:15", "12:00", "18:45"))
         self.assertEqual(otro.duracion_s, 10)
 
     def test_datos_invalidos(self):
         programa = ProgramaRiego(Reloj())
-        admin = Administrador("a")
+        usuario = Usuario("a")
         with self.assertRaises(HorarioInvalidoError):
-            programa.establecer(admin, "07:00", 0)
+            programa.establecer(usuario, "07:00", 0)
         with self.assertRaises(HorarioInvalidoError):
-            programa.establecer(admin, "mañana", 5)
-        with self.assertRaises(PermisoDenegadoError):
-            programa.establecer(Visitante("v"), "07:00", 5)
+            programa.establecer(usuario, "mañana", 5)
 
     def test_el_riego_programado_activa_el_riego_de_la_zona(self):
         reloj = Reloj(hora=7)

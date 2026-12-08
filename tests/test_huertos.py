@@ -1,11 +1,11 @@
 import time
 import unittest
 
-from auth.usuarios import Administrador, Operario, ServicioAuth, Visitante
+from auth.usuarios import ServicioAuth, Usuario
 from core.actuadores import Iluminacion
 from core.cultivo import CATALOGO, obtener_perfil
 from core.excepciones import (CredencialesInvalidasError, CultivoDesconocidoError, HuertoError,
-                              PermisoDenegadoError, RegistroInvalidoError,
+                              TransicionAlarmaError, RegistroInvalidoError,
                               ZonaNoEncontradaError)
 from core.invernadero import MAX_ZONAS_HUERTO, Invernadero
 from tests.base import ConBaseDatos
@@ -40,11 +40,10 @@ class TestRegistro(ConBaseDatos):
     def setUp(self):
         super().setUp()
         self.auth = ServicioAuth()
-        self.auth.sembrar_usuarios()
 
-    def test_registro_crea_administrador_de_su_propio_huerto(self):
+    def test_registro_crea_usuario_de_su_propio_huerto(self):
         usuario = self.auth.registrar("Laura_9", "secreto1")
-        self.assertIsInstance(usuario, Administrador)
+        self.assertIsInstance(usuario, Usuario)
         self.assertEqual((usuario.nombre, usuario.huerto), ("laura_9", "laura_9"))
 
     def test_se_puede_entrar_despues_de_registrarse_sin_importar_mayusculas(self):
@@ -55,20 +54,21 @@ class TestRegistro(ConBaseDatos):
 
     def test_datos_invalidos(self):
         for nombre, password in (("ab", "secreto1"), ("con espacios", "secreto1"),
-                                 ("laura", "123"), ("", "secreto1"), ("admin", "secreto1")):
+                                 ("laura", "123"), ("", "secreto1")):
             with self.assertRaises(RegistroInvalidoError, msg=nombre):
                 self.auth.registrar(nombre, password)
 
-    def test_usuarios_de_prueba_comparten_el_huerto_admin(self):
-        self.assertEqual(self.auth.autenticar("operario", "operario123").huerto, "admin")
-        self.assertEqual(self.auth.autenticar("visitante", "visitante123").huerto, "admin")
+    def test_nombre_duplicado_normalizado(self):
+        self.auth.registrar("ana", "secreto1")
+        with self.assertRaises(RegistroInvalidoError):
+            self.auth.registrar(" ANA ", "secreto2")
+
 
 
 class TestHuertos(ConBaseDatos):
     def setUp(self):
         super().setUp()
         self.inv = Invernadero(intervalo=0.05)
-        self.admin = self.inv.autenticar("admin", "admin123")
         self.ana = self.inv.registrar("ana", "secreto1")
         self.luis = self.inv.registrar("luis", "secreto1")
 
@@ -76,20 +76,24 @@ class TestHuertos(ConBaseDatos):
         self.inv.detener()
         super().tearDown()
 
-    def test_huerto_demo_para_admin_y_vacio_para_los_nuevos(self):
-        self.assertEqual(len(self.inv.instantanea("admin")), 5)
-        self.assertEqual(self.inv.instantanea("ana"), [])
+    def test_todos_los_huertos_empiezan_vacios(self):
+        self.assertEqual(self.inv.instantanea(self.ana), [])
+        self.assertEqual(self.inv.instantanea(self.luis), [])
+        self.assertEqual(self.repo.contar_usuarios(), 2)
+        for nombre in ("admin", "operario", "visitante"):
+            with self.assertRaises(CredencialesInvalidasError):
+                self.inv.autenticar(nombre, nombre + "123")
 
     def test_anadir_zona_con_cultivo_elegido(self):
         id_zona = self.inv.anadir_zona(self.ana, "Mis tomates", "Tomate")
-        zona = self.inv.instantanea("ana")[0]
+        zona = self.inv.instantanea(self.ana)[0]
         self.assertEqual((zona["id"], zona["nombre"], zona["cultivo"]), (id_zona, "Mis tomates", "Tomate"))
         self.assertEqual(self.inv.anadir_zona(self.ana, "", "Fresa") != id_zona, True)
-        self.assertEqual(self.inv.instantanea("ana")[1]["nombre"], "Fresa")  # nombre por defecto
+        self.assertEqual(self.inv.instantanea(self.ana)[1]["nombre"], "Fresa")  # nombre por defecto
 
     def test_cada_usuario_solo_ve_y_toca_lo_suyo(self):
         id_ana = self.inv.anadir_zona(self.ana, "Zona de Ana", "Pepino")
-        self.assertEqual(self.inv.instantanea("luis"), [])
+        self.assertEqual(self.inv.instantanea(self.luis), [])
         with self.assertRaises(ZonaNoEncontradaError):
             self.inv.eliminar_zona(self.luis, id_ana)
         with self.assertRaises(ZonaNoEncontradaError):
@@ -99,7 +103,7 @@ class TestHuertos(ConBaseDatos):
         with self.assertRaises(ZonaNoEncontradaError):
             self.inv.mover_zona(self.luis, id_ana, 10, 10)
         with self.assertRaises(ZonaNoEncontradaError):
-            self.inv.simular(self.luis, id_ana, "temperatura", 5)
+            self.inv.nombre_zona(self.luis, id_ana)
 
     def test_limite_de_zonas_por_huerto(self):
         for i in range(MAX_ZONAS_HUERTO):
@@ -107,13 +111,6 @@ class TestHuertos(ConBaseDatos):
         with self.assertRaises(HuertoError):
             self.inv.anadir_zona(self.ana, "Una más", "Lechuga")
         self.inv.anadir_zona(self.luis, "Otra persona sí puede", "Lechuga")
-
-    def test_solo_quien_configura_puede_anadir_o_quitar(self):
-        operario = Operario("operario", "admin")
-        with self.assertRaises(PermisoDenegadoError):
-            self.inv.anadir_zona(operario, "Colada", "Tomate")
-        with self.assertRaises(PermisoDenegadoError):
-            self.inv.eliminar_zona(Visitante("visitante", "admin"), "z1")
 
     def test_datos_de_zona_invalidos(self):
         with self.assertRaises(CultivoDesconocidoError):
@@ -128,7 +125,7 @@ class TestHuertos(ConBaseDatos):
         self.assertGreater(len(self.inv.lecturas(self.ana, id_zona, "luz")), 3)
         self.inv.eliminar_zona(self.ana, id_zona)
         time.sleep(0.3)
-        self.assertEqual(self.inv.instantanea("ana"), [])
+        self.assertEqual(self.inv.instantanea(self.ana), [])
         self.assertEqual(self.repo.ultimas_lecturas(id_zona, "luz"), [])  # sin lecturas huérfanas
 
     def test_las_zonas_se_conservan_al_reiniciar(self):
@@ -136,39 +133,53 @@ class TestHuertos(ConBaseDatos):
         self.inv.detener()
         otro = Invernadero(intervalo=0.05)  # como arrancar la aplicación de nuevo
         try:
-            self.assertEqual([z["nombre"] for z in otro.instantanea("ana")], ["Persistente"])
-            self.assertEqual(len(otro.instantanea("admin")), 5)  # y la demo no se duplica
+            self.assertEqual([z["nombre"] for z in otro.instantanea(self.ana)], ["Persistente"])
+            self.assertEqual(otro.instantanea(self.luis), [])
         finally:
             otro.detener()
 
     def test_horario_y_riego_son_de_cada_huerto(self):
         self.inv.configurar_horario(self.ana, "08:00", "18:00")
-        self.assertEqual(self.inv.horario_iluminacion("ana")["inicio"], "08:00")
-        self.assertEqual(self.inv.horario_iluminacion("luis")["inicio"], "06:00")
+        self.assertEqual(self.inv.horario_iluminacion(self.ana)["inicio"], "08:00")
+        self.assertEqual(self.inv.horario_iluminacion(self.luis)["inicio"], "06:00")
         self.inv.configurar_riego(self.ana, "09:30", 12)
-        self.assertEqual(self.inv.programa_riego("ana")["horas"], "09:30")
-        self.assertNotEqual(self.inv.programa_riego("luis")["horas"], "09:30")
+        self.assertEqual(self.inv.programa_riego(self.ana)["horas"], "09:30")
+        self.assertNotEqual(self.inv.programa_riego(self.luis)["horas"], "09:30")
 
     def test_posiciones_solo_de_las_zonas_propias(self):
         id_ana = self.inv.anadir_zona(self.ana, "A", "Tomate")
         self.inv.mover_zona(self.ana, id_ana, 100, 50)
-        self.assertEqual(self.inv.posiciones_zonas("ana"), {id_ana: (100.0, 50.0)})
-        self.assertEqual(self.inv.posiciones_zonas("luis"), {})
+        self.assertEqual(self.inv.posiciones_zonas(self.ana), {id_ana: (100.0, 50.0)})
+        self.assertEqual(self.inv.posiciones_zonas(self.luis), {})
         self.inv.restablecer_posiciones(self.ana)
-        self.assertEqual(self.inv.posiciones_zonas("ana"), {})
+        self.assertEqual(self.inv.posiciones_zonas(self.ana), {})
 
     def test_las_alarmas_son_de_cada_huerto(self):
         self.inv.iniciar()
         id_ana = self.inv.anadir_zona(self.ana, "Calor", "Tomate")
-        self.inv.simular(self.ana, id_ana, "temperatura", 15)  # +15 °C de golpe
+        self.inv._zona(self.ana.huerto, id_ana).sensores[0].forzar(15)
         for _ in range(60):
             time.sleep(0.1)
-            if self.inv.alarmas("ana"):
+            if self.inv.alarmas(self.ana):
                 break
-        self.assertTrue(self.inv.alarmas("ana"))
-        self.assertEqual(self.inv.alarmas("luis"), [])
-        with self.assertRaises(Exception):  # Luis no puede reconocer una alarma ajena
-            self.inv.reconocer_alarma(self.inv.alarmas("ana")[0]["id"], self.luis)
+        self.assertTrue(self.inv.alarmas(self.ana))
+        self.assertEqual(self.inv.alarmas(self.luis), [])
+        with self.assertRaises(TransicionAlarmaError):  # Luis no puede reconocer una alarma ajena
+            self.inv.reconocer_alarma(self.inv.alarmas(self.ana)[0]["id"], self.luis)
+
+    def test_restablecer_no_borra_posiciones_de_ids_con_prefijo_comun(self):
+        propia = self.inv.anadir_zona(self.ana, "A", "Tomate")
+        self.assertEqual(propia, "z1")
+        self.repo.crear_zona("z10", "luis", "B", "Fresa")
+        self.repo.guardar_config("pos_z10", "200,100")
+        self.inv.mover_zona(self.ana, propia, 100, 50)
+        self.inv.restablecer_posiciones(self.ana)
+        self.assertEqual(self.repo.obtener_config("pos_z10"), "200,100")
+
+    def test_eventos_solo_del_usuario(self):
+        self.inv.anadir_zona(self.ana, "Privada", "Tomate")
+        self.assertTrue(all(f["usuario"] == "ana" for f in self.inv.eventos(self.ana)))
+        self.assertFalse(any(f["accion"] == "Añadir zona" for f in self.inv.eventos(self.luis)))
 
 
 if __name__ == "__main__":

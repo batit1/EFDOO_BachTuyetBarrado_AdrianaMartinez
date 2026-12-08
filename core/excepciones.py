@@ -17,10 +17,6 @@ class ActuadorAveriadoError(InvernaderoError):
     """El actuador no puede ejecutar la orden."""
 
 
-class PermisoDenegadoError(InvernaderoError):
-    """El usuario no tiene permiso para esta acción."""
-
-
 class CredencialesInvalidasError(InvernaderoError):
     """Usuario o contraseña incorrectos."""
 
@@ -51,3 +47,11 @@ class ZonaNoEncontradaError(InvernaderoError):
 
 class HuertoError(InvernaderoError):
     """No se puede completar la operación sobre el huerto (p. ej. límite de zonas)."""
+
+
+class ConfiguracionInvalidaError(InvernaderoError):
+    """Parámetro de funcionamiento inválido."""
+
+
+class ActuadorNoEncontradoError(InvernaderoError):
+    """El actuador no pertenece a la zona indicada."""

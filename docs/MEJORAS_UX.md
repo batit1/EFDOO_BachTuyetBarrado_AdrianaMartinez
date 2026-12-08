@@ -1,92 +1,44 @@
-# Mejoras de experiencia de usuario
+# Comprobación de experiencia de usuario
 
-Revisión del 7 de diciembre de 2026, sobre `d6da97506f7159ae964802c99066b917525c9fef`.
-Antes de editar se leyeron README, ARQUITECTURA y todo `ui/`: los 60 tests originales pasaban.
-Prioridad: visibilidad de incidencias y alarmas, prevención de errores, estabilidad del plano,
-conexión con el histórico, acceso/móvil y claridad de los mensajes.
+Actualizado el 8 de diciembre de 2026 para el modelo de usuario único.
 
-| Mejora | Archivo | Funciones |
-|---|---|---|
-| Resumen de incidencias, zonas afectadas y enlace a alarmas pendientes | `ui/paginas/panel.py`, `ui/presentacion.py` | `panel`, `resumen_huerto` |
-| Contador y alta desactivada al alcanzar el límite por huerto o global | `ui/paginas/panel.py`, `core/invernadero.py` | `panel`, `Invernadero.capacidad_zonas` |
-| Ayuda plegable y nombres accesibles/tooltips | `ui/paginas/panel.py` | `panel` |
-| Mensajes claros por lectura y enlace al histórico | `ui/paginas/panel.py`, `ui/presentacion.py` | `_fila_variable`, `_abrir_detalle`, `estado_variable` |
-| SVG escapado, nodos y animaciones persistentes, teclado y movimiento reducido | `ui/plano.py`, `ui/paginas/panel.py` | `_zona_svg`, `_dispositivo`, `preparar_pagina` (JS `sincronizar`, `actualizarPlano`), `panel.refrescar` |
-| Login móvil, foco, Enter, cuentas demo, validación y tema persistente | `ui/paginas/login.py`, `ui/marco.py`, `core/invernadero.py` | `login`, `configurar_tema`, `Invernadero.validar_registro` |
-| Menú activo, iconos en móvil y título por página | `ui/marco.py`, `ui/paginas/*.py` | `marco`, decoradores `ui.page` |
-| Histórico por URL, banda ideal, actualización y reintento sin datos | `ui/paginas/panel.py`, `ui/presentacion.py` | `historial`, `opciones_historial` |
-| Alarmas antes de las herramientas de simulación plegadas | `ui/paginas/panel.py` | `alarmas` |
-| Horas con selector y etiquetas, eliminación y aviso de cambios sin guardar | `ui/paginas/panel.py` | `programacion` |
+## Comportamiento esperado
 
-## Decisiones
-
-- La UI consulta la fachada; conserva los tipos, permisos y excepciones ya usados por el proyecto.
-  No se cambian `auth/`, `db/` ni los automatismos. En la fachada solo se añaden dos consultas pequeñas:
-  capacidad de zonas y errores de formato del registro. Las acciones conservan sus validaciones y permisos.
-- «Todo en orden» exige ausencia de incidencias **y** de alarmas activas pendientes. Un huerto vacío o
-  sin lecturas tiene un mensaje propio. Oscuridad fuera de horario y ajustes automáticos respetan el estado
-  que devuelve el negocio. Reconocer una alarma no equivale a normalizar una lectura.
-- El plano actualiza atributos y textos conservando nodos con claves estables. El foco, zoom, arrastre y
-  animaciones se mantienen durante las actualizaciones. Los nombres completos quedan en el detalle y
-  en el título accesible; los largos se abrevian en el plano.
-- El histórico valida la zona del enlace contra el huerto de la sesión. Si el ID no está disponible,
-  avisa y permite consultar las zonas propias. Reintenta cada 2 segundos solo mientras espera lecturas;
-  una vez hay datos, se actualiza con el botón para conservar el zoom mientras se consulta.
-- Las horas se ordenan y no se duplican. Una hora seleccionada debe añadirse o vaciarse antes de guardar.
-  Iluminación y riego mantienen avisos independientes: guardar uno no oculta cambios pendientes del otro.
-  La salida usa además el aviso nativo `beforeunload`, sujeto al comportamiento del navegador.
-- Se mantiene `nicegui==4.1.0`; las APIs se comprobaron en el código de esa versión instalado localmente.
-  La banda de la gráfica usa las opciones de estilo de [Apache ECharts](https://echarts.apache.org/handbook/en/concepts/style/).
+- Acceso con pestañas **Iniciar sesión** y **Crear cuenta**, validación en línea,
+  contraseña visible/oculta y envío con Enter. El formulario no desborda a 360 px.
+- Registro con entrada automática al huerto vacío y acción **Añade tu primera zona**.
+- Menú común: Panel, Alarmas, Histórico, Actividad y Programación. Cada persona solo ve su huerto.
+- Resumen con zonas en rango, alarmas pendientes y equipos activos; tarjetas con salud de 24 h,
+  tendencia y motivo concreto. En 360 px las tarjetas quedan bajo el plano.
+- Capacidad visible, creación desactivada al alcanzar el límite y recuperación tras eliminar una zona.
+- Plano con teclado, zoom, arrastre y actualización que conserva nodos, foco y animaciones.
+- Histórico por zona, variable y periodo, zoom, rango ideal, CSV/PDF y reintento al esperar lecturas.
+- Alarmas filtrables por estado y severidad, con reconocimiento y avisos críticos. Actividad paginada
+  con filtros y CSV. Programación avisa de cambios sin guardar.
+- Tour de cuatro pasos, estados vacíos con acción, skeletons y eliminación reversible durante 10 s.
+- Tema claro/oscuro persistente. El acceso no muestra cuentas predefinidas y Alarmas no tiene
+  controles para alterar lecturas.
 
 ## Validación reproducible
 
-En el entorno virtual con `requirements.txt` instalado:
-
 ```powershell
 python -m unittest discover -s tests -t .
-```
-
-71 tests: los 60 originales y 11 nuevos sobre fachada, textos de estado, resumen, gráfico y SVG.
-La prueba opcional del navegador necesita Playwright y Edge (o una ruta de Chrome/Chromium):
-
-```powershell
 python -m pip install playwright
 python -m tests.comprobar_interfaz
-# Alternativa: python -m tests.comprobar_interfaz --navegador "RUTA/AL/NAVEGADOR"
+# Otro navegador Chromium instalado:
+python -m tests.comprobar_interfaz --navegador "RUTA/AL/NAVEGADOR"
 ```
 
-Se ejecutó la aplicación real en Edge sin ventana, en escritorio y con viewport móvil de 375 px:
-login, registro, roles, navegación, histórico, alarmas, alta/baja, programación y continuidad de las
-animaciones. La primera consulta al histórico se simula vacía para comprobar el reintento automático.
-La prueba usa SQLite en memoria y sesiones temporales. Las capturas, el registro y el
-resultado se escriben en `dist/validacion-ux/`. Playwright es una herramienta opcional de comprobación,
-no una dependencia de ejecución añadida a la aplicación.
+La prueba de navegador utiliza Edge, SQLite en memoria y sesiones temporales. Empieza sin cuentas,
+registra dos personas desde la UI, prueba datos inválidos y duplicados, entrada con contraseña errónea,
+visibilidad de contraseña, Enter y aislamiento. También recorre plano, histórico, programación,
+control manual, límite de zonas, deshacer y eliminación. Comprueba anchos de 360 px y escritorio,
+exportaciones, tema oscuro y errores JavaScript. No modifica la base de la aplicación.
+
+La primera consulta al histórico se sustituye por una respuesta vacía para comprobar el reintento.
+Las capturas quedan en `docs/capturas/`; el registro del servidor y el resultado en
+`dist/validacion-ux/`.
 
 Para revisar en un dispositivo real: arrastre táctil, zoom, selector nativo de hora, aviso al cerrar
-la pestaña, contraste en modo oscuro y navegación con lector de pantalla. También conviene comprobar
-dos pestañas abiertas cuando otra persona elimina una zona o completa el cupo mientras un formulario
-está abierto; el servidor sigue validando esas acciones.
-
-## Rama y revisión por la compañera
-
-Los cambios están aplicados y sin commit. Desde este directorio:
-
-```powershell
-git switch -c mejora/experiencia-usuario
-git diff --check
-python -m unittest discover -s tests -t .
-git add README.md core/invernadero.py ui/ tests/ docs/
-git diff --cached --stat
-git commit -m "Mejora la experiencia de usuario del invernadero"
-git push -u origin mejora/experiencia-usuario
-```
-
-En GitHub, abrir **Compare & pull request**, elegir como base la rama del equipo, explicar los cambios
-y las pruebas, y seleccionar a la compañera en **Reviewers**. Ella puede abrir **Files changed**, comentar
-líneas y enviar **Approve** o **Request changes**. Incorporar sus observaciones en la misma rama y hacer
-`git push`; fusionar después de su revisión y de que pasen los checks.
-
-El `.patch` se aplica a una copia limpia de la revisión base indicada arriba mediante
-`git apply --check mejoras_ux.patch` y `git apply mejoras_ux.patch`. En este directorio ya está aplicado.
-El ZIP contiene todo el código, requisitos, tests y documentación; excluye `.git`, `.venv`, cachés,
-sesiones y bases de datos locales. Al ejecutar se crean de nuevo los datos de demostración.
+la pestaña, contraste y lector de pantalla. Los cambios desde otra pestaña se validan de nuevo en el
+servidor, aunque el formulario se hubiese abierto antes.

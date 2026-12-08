@@ -3,6 +3,7 @@
 Quien produce un evento (sensor, alarma...) no conoce a quien lo consume
 (interfaz, registro, etc.): solo publica. Así los módulos quedan desacoplados.
 """
+import logging
 import threading
 from collections import defaultdict
 
@@ -33,5 +34,6 @@ class BusEventos:
         for callback in destinatarios:
             try:
                 callback(**datos)
-            except Exception as e:  # un observador roto no debe tumbar a los demás
-                print(f"[BusEventos] Error en suscriptor de '{tipo}': {e}")
+            except Exception:  # un observador roto no debe tumbar a los demás
+                logging.getLogger(__name__).exception(
+                    "Error en suscriptor del evento %s", tipo)

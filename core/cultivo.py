@@ -22,6 +22,16 @@ class PerfilCultivo:
     emoji: str = "🌱"
     color: str = "#43a047"  # color de la cabecera de la zona en el plano
 
+    @property
+    def respuesta_termica(self) -> float:
+        """Acoplamiento térmico del modelo según el intervalo tolerado por el cultivo."""
+        return min(0.8, max(0.4, 6 / (self.temp_max - self.temp_min)))
+
+    @property
+    def perdida_humedad(self) -> float:
+        """Pérdida por viento: mayor en cultivos que requieren más humedad."""
+        return self.hum_base / 100
+
     def __post_init__(self):
         if (self.temp_min >= self.temp_max or self.hum_min >= self.hum_max
                 or self.luz_min >= self.luz_max):
