@@ -5,7 +5,7 @@ exclusivamente su propio huerto: zonas, cultivos, lecturas, alarmas, iluminació
 
 ## Requisitos e instalación
 
-Necesitas Python 3.12 o posterior y acceso a `pip`. No hace falta instalar SQLite por separado.
+Necesitas Python 3.11 o posterior y acceso a `pip`. No hace falta instalar SQLite por separado.
 En Windows puedes hacer doble clic en `iniciar.bat`: crea `.venv`, instala `requirements.txt` y
 ejecuta `python app.py`. Desde la terminal, en cualquier plataforma:
 
