@@ -5,7 +5,7 @@ exclusivamente su propio huerto: zonas, cultivos, lecturas, alarmas, iluminació
 
 ## Requisitos e instalación
 
-Necesitas Python 3.12 o posterior y acceso a `pip`. No hace falta instalar SQLite por separado.
+Necesitas Python 3.11 o posterior y acceso a `pip`. No hace falta instalar SQLite por separado.
 En Windows puedes hacer doble clic en `iniciar.bat`: crea `.venv`, instala `requirements.txt` y
 ejecuta `python app.py`. Desde la terminal, en cualquier plataforma:
 
@@ -26,6 +26,7 @@ Abre <http://localhost:8080>. La base `data/invernadero.db` se crea automáticam
 | `STORAGE_SECRET` | Clave aleatoria segura en cada arranque | Firma las sesiones. Configura una clave estable de al menos 32 caracteres para conservarlas entre reinicios. |
 | `PORT` | `8080` | Puerto HTTP, entre 1 y 65535. |
 | `SIM_VELOCIDAD` | `1` | Multiplicador del tiempo ambiental, mayor que 0 y hasta 86400. |
+| `MODO_DEMO` | desactivado | `1` habilita el [modo demostración](#modo-demostración). |
 
 Un valor inválido de `PORT` o `SIM_VELOCIDAD` vuelve al predeterminado y queda registrado en
 `data/logs/app.log`. El archivo rota al llegar a 1 MB y conserva tres copias. `data/` contiene
@@ -58,8 +59,13 @@ Todos los usuarios tienen las mismas funciones sobre su propio huerto:
   Arrastra las zonas para recolocarlas. Ctrl/⌘ + rueda permite ampliar el plano.
 - **Histórico:** temperatura, humedad y luz de 1 h, 24 h o 7 d, con zoom y rango ideal; exporta CSV y PDF.
 - **Alarmas:** avisos por umbral, fallo o tendencia predictiva. Pasan de AVISO a CRITICA tras 10 min
-  activos sin reconocer y se resuelven al recuperarse. La bandeja filtra por estado y severidad;
-  las críticas pueden avisar con sonido, vibración y notificación del navegador.
+  activos sin reconocer y se resuelven al recuperarse. La bandeja filtra por estado y severidad.
+  Cada alarma nueva llega en cualquier página como una **notificación emergente de móvil**: tarjeta con
+  el motivo en lenguaje claro, un consejo y los botones **Reconocer** y **Ver**. Los avisos leves suenan
+  con un doble pitido y se cierran solos; las críticas son rojas y pulsan, suenan como una sirena,
+  vibran, lanzan una notificación del sistema (también desde el móvil, con service worker) y
+  permanecen en todas las páginas hasta reconocerlas. «Silenciar» conserva la tarjeta y quita
+  sonido y vibración.
 - **Actividad:** bitácora propia con filtros por acción y fechas, páginas y descarga CSV.
 - **Programación:** horario de iluminación y horas/duración del riego, guardados por huerto.
 - **Automatismos:** ventilación, riego e iluminación con histéresis sobre un ciclo exterior de día/noche
@@ -76,6 +82,31 @@ adapta a 360 px; las capturas verificadas están en [docs/capturas](docs/captura
 ![Bandeja de alarmas](docs/capturas/alarmas.png)
 ![Histórico](docs/capturas/historial.png)
 ![Actividad](docs/capturas/actividad.png)
+
+## Modo demostración
+
+Los fallos y los eventos meteorológicos del simulador son raros (un fallo de actuador cada varios
+días simulados de media), así que en una exposición corta no llegarían a verse. Con `MODO_DEMO=1`
+(o con `iniciar_demo.bat` en Windows) la fachada `InvernaderoDemo` hereda de `Invernadero` y añade:
+
+- **Botón flotante 🧪** con incidentes en una zona propia: ola de calor (la temperatura sube
+  1 °C por segundo), avería de la ventilación o ambos a la vez, y **Restablecer**.
+  La alarma salta en menos de 10 s.
+- **Escalado a 30 s:** una alarma sin reconocer pasa de AVISO a CRITICA a los 30 s en lugar de a los
+  10 min.
+- **Probar avisos:** comprueba sonido, vibración y notificación antes de empezar.
+
+Cada incidente queda anotado en **Actividad**. Sin `MODO_DEMO` el botón no existe y el comportamiento
+es el normal: ninguna pantalla permite alterar lecturas.
+
+```powershell
+$env:MODO_DEMO = '1'
+python app.py
+```
+
+Para ver el aspecto de móvil en el ordenador, abre las herramientas de desarrollo del navegador
+(F12) y activa la vista de dispositivo a 360 px. Las notificaciones del sistema requieren
+`localhost` o HTTPS y aceptar el permiso del navegador.
 
 ## Bases de datos existentes
 
@@ -99,7 +130,7 @@ python -m unittest discover -s tests -t .
 ```
 
 Cubren autenticación, registro, migraciones SQLite, aislamiento, persistencia, sensores, actuadores,
-horarios, alarmas, sesiones y presentación. No modifican la base de la aplicación.
+horarios, alarmas, sesiones, presentación, modo demostración y contenido de los avisos. No modifican la base de la aplicación.
 GitHub Actions ejecuta el mismo comando en cada `push` y `pull_request`.
 
 Comprobación opcional con navegador real (Playwright y Edge):

@@ -6,12 +6,20 @@ import os
 import secrets
 from dataclasses import dataclass
 
+VALORES_VERDADEROS = {"1", "true", "yes", "si", "sí", "on"}
+
+
+def modo_demo_activo() -> bool:
+    """MODO_DEMO=1 habilita los incidentes de demostración y el escalado rápido de alarmas."""
+    return os.getenv("MODO_DEMO", "").strip().lower() in VALORES_VERDADEROS
+
 
 @dataclass(frozen=True)
 class Configuracion:
     storage_secret: str
     puerto: int
     sim_velocidad: float
+    modo_demo: bool = False
 
     @classmethod
     def desde_entorno(cls) -> "Configuracion":
@@ -39,4 +47,4 @@ class Configuracion:
         except ValueError:
             logger.warning("SIM_VELOCIDAD inválida: se usará 1")
             velocidad = 1.0
-        return cls(secreto, puerto, velocidad)
+        return cls(secreto, puerto, velocidad, modo_demo_activo())

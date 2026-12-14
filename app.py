@@ -2,6 +2,7 @@
 import logging
 import os
 
+from fastapi import Response
 from nicegui import app, ui
 
 from configuracion import Configuracion
@@ -11,9 +12,20 @@ from registro import configurar_logging
 configurar_logging()
 configuracion = Configuracion.desde_entorno()
 os.environ["SIM_VELOCIDAD"] = str(configuracion.sim_velocidad)
+if configuracion.modo_demo:
+    logging.getLogger(__name__).warning(
+        "MODO_DEMO activo: incidentes de demostración y alarmas críticas a los 30 s")
 
+from ui.avisos import SERVICE_WORKER_JS
 from ui.contexto import invernadero
 from ui.paginas import actividad, login, panel  # noqa: F401  (al importarlas se registran las rutas)
+
+
+@app.get("/sw.js", include_in_schema=False)
+def service_worker() -> Response:
+    """Service worker mínimo: permite notificaciones del sistema también en el móvil."""
+    return Response(SERVICE_WORKER_JS, media_type="application/javascript",
+                    headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"})
 
 
 def informar_error(error: Exception) -> None:
