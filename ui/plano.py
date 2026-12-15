@@ -38,6 +38,12 @@ CSS = """
                   100% { transform: translateY(30px); opacity: 0; } }
 @keyframes pulso { 50% { fill: #ffd9d6; } }
 @keyframes brillar { 50% { opacity: .55; } }
+.zona .vista-movil { display: none; }
+@media (max-width: 599px) {
+  .zona .detalle-zona { display: none; }
+  .zona .vista-movil { display: inline; }
+  .plano-visor { touch-action: pan-y; }
+}
 @media (prefers-reduced-motion: reduce) {
   .giro, .gota, .brillo, .zona-alerta rect.base { animation: none; }
 }
@@ -249,6 +255,7 @@ def _zona_svg(zona: dict, x: float, y: float) -> str:
     tinta = _texto_cabecera(color)
     emoji = escape(zona.get("emoji", "🌱"))
     nombre = escape(zona["nombre"])
+    nombre_corto = escape(zona["nombre"] if len(zona["nombre"]) <= 18 else zona["nombre"][:17] + "…")
     if len(zona["nombre"]) > 18:
         primera = escape(zona["nombre"][:16])
         segunda = escape(zona["nombre"][16:])
@@ -323,8 +330,8 @@ def _zona_svg(zona: dict, x: float, y: float) -> str:
       <rect data-clave="base" class="base" x="0" y="0" width="{ANCHO_ZONA}" height="{ALTO_ZONA}" rx="16"/>
       <path d="M1.5 16 A14.5 14.5 0 0 1 16 1.5 H{ANCHO_ZONA - 16} A14.5 14.5 0 0 1 {ANCHO_ZONA - 1.5} 16 V44 H1.5 Z"
             fill="{color}"/>
+      <g class="detalle-zona">
       {titulo_svg}
-      {aviso}
       <text x="16" y="62" font-size="13" font-weight="bold" fill="{color_estado}">● {escape(zona['estado'])}</text>
       <rect x="10" y="70" width="{ANCHO_ZONA - 20}" height="56" rx="10" fill="url(#tierra)"/>
       {cultivos}
@@ -332,6 +339,15 @@ def _zona_svg(zona: dict, x: float, y: float) -> str:
       {_dispositivo(52, "🌀", "Ventilación", estado_vent, vent_on, giro=True)}
       {_dispositivo(155, "🚿", "Riego", estado_riego, riego_on, extra=gotas)}
       {_dispositivo(258, "💡", "Iluminación", estado_luz, lampara_on, extra=brillo)}
+      </g>
+      <g class="vista-movil" pointer-events="none">
+      <text x="{ANCHO_ZONA / 2}" y="140" font-size="96" text-anchor="middle">{emoji}</text>
+      <text x="{ANCHO_ZONA / 2}" y="200" font-size="{30 if len(zona['nombre']) <= 12 else 22}" font-weight="bold"
+            text-anchor="middle" fill="#1b1b1b">{nombre_corto}</text>
+      <text x="{ANCHO_ZONA / 2}" y="238" font-size="22" font-weight="bold" text-anchor="middle"
+            fill="{color_estado}">● {escape(zona['estado'])}</text>
+      </g>
+      {aviso}
     </g>"""
 
 

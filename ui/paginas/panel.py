@@ -116,8 +116,11 @@ def _abrir_detalle(zona_id: str, usuario, al_eliminar=None) -> None:
         if zona is None:
             ui.label("Esta zona ya no está disponible.")
             return
-        ui.label(f"{zona['emoji']} {zona['nombre']} ({zona['cultivo']})").classes("text-xl font-bold")
-        insignia = ui.badge(zona["estado"]).classes("text-base")
+        titulo_zona = f"{zona['emoji']} {zona['nombre']}"
+        if zona["cultivo"].strip().lower() != zona["nombre"].strip().lower():
+            titulo_zona += f" ({zona['cultivo']})"
+        ui.label(titulo_zona).classes("text-xl font-bold")
+        insignia = ui.badge(zona["estado"]).classes("text-base gt-xs")
         ui.separator()
         actualizar_variables = [_fila_variable(zona, variable) for variable in zona["lecturas"]]
         horario_label = ui.label().classes("text-sm texto-secundario")
@@ -340,10 +343,12 @@ def panel() -> None:
             with ui.column().classes("absolute-top-right q-ma-sm gap-1").style("z-index: 10"):
                 ui.button(
                     icon="add", on_click=lambda: ui.run_javascript("planoZoom(1.25)")
-                ).props('round dense color=primary aria-label="Acercar plano"').tooltip("Acercar plano")
+                ).props('round dense color=primary aria-label="Acercar plano"').classes("gt-xs") \
+                    .tooltip("Acercar plano")
                 ui.button(
                     icon="remove", on_click=lambda: ui.run_javascript("planoZoom(0.8)")
-                ).props('round dense color=primary aria-label="Alejar plano"').tooltip("Alejar plano")
+                ).props('round dense color=primary aria-label="Alejar plano"').classes("gt-xs") \
+                    .tooltip("Alejar plano")
                 ui.button(
                     icon="center_focus_strong",
                     on_click=lambda: ui.run_javascript("planoReset()"),
